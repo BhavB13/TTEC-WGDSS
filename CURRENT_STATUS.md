@@ -1,6 +1,6 @@
 # Current Status
 
-Last updated: 2026-07-21
+Last updated: 2026-07-26
 
 ## Snapshot
 
@@ -148,6 +148,24 @@ archive. Neither path is a live T&TEC feed.
   extra-trees, baseline, similarity, and blend candidates were preserved.
 - Registry-based historical imports with schema mapping, validation, SHA-256
   deduplication, and documented recalibration/retraining steps.
+- Frozen October-May direct-horizon release artifact with exact ordered feature
+  schema, fitted transforms, chronological baseline gate, source hashes,
+  uncertainty calibration, optional pre-deserialization SHA-256 pinning, and
+  no runtime fit/refit path.
+- Shared as-of feature construction now produces identical feature
+  fingerprints and direct forecasts for replay and intermittent batch modes
+  when their source boundary is identical.
+- Intermittent file ingestion is exposed through
+  `BatchScadaGridProvider`. It uses content-hash deduplication, separate
+  complete-data and successful-forecast watermarks, aligned issue boundaries,
+  failed-issue retry, and complete 1h-through-6h frozen cohorts. It is labelled
+  `BATCH_SCADA_EXPORT`, never live SCADA.
+- A newer batch grid boundary cannot be combined with a stale frozen forecast
+  cohort; missing or invalid frozen inference fails closed rather than invoking
+  runtime training or substituting the statistical full-day profile.
+- The future historian provider remains configuration-disabled and
+  transport-free. It has no write, control, acknowledgment, start, or stop
+  capability.
 
 ## Current Data Limitation
 
@@ -199,12 +217,14 @@ forecast feature.
   model was being compared with a synthetic day outside complete SCADA
   coverage. Source routing reduced chart MAE against revealed values from
   187.15 MW to 8.91 MW and maximum absolute error from 353.85 MW to 71.11 MW.
-- Backend suite: 163 tests pass, including ingestion, resampling, leakage,
+- Backend suite: 207 tests pass, including ingestion, resampling, leakage,
   forecasting, replay, dashboard, continuous operating risk, exact 20/50/80%
   probabilities, chronological Brier-score backtesting, current-TRA anchoring,
   20/60-minute lead-time behavior, unavailable telemetry, block limits, and the
-  capacity-plan API.
-- Frontend Vitest suite: 11 tests pass.
+  capacity-plan API, frozen artifact integrity, deterministic as-of features,
+  batch content deduplication/watermarks, complete frozen cohorts, and the
+  fail-closed historian boundary.
+- Frontend Vitest suite: 12 tests pass.
 - Frontend production build passes.
 - The Risk and Guidance workspaces were visually verified at 1366x768 with no
   document scroll, horizontal overflow, overlapping panels, or clipped risk

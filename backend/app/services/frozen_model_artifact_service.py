@@ -8,14 +8,21 @@ from pathlib import Path
 from typing import Any
 
 import joblib
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from app.core.config import settings
 from app.database.session import SessionLocal
 from app.models.demand_forecast import DemandForecastResult, ForecastTrainingRow
+from app.models.scada import (
+    ScadaGridSnapshot,
+    ScadaImportRun,
+    ScadaRawMeasurement,
+)
 from app.services.data_period_policy import DataPeriodPolicy
 from app.services.demand_forecast_model_service import (
+    FEATURE_COLUMNS,
     FEATURE_PROFILE,
+    MODEL_VECTOR_FEATURE_NAMES,
     MODEL_VERSION,
     DemandForecastModelService,
     _ModelCandidate,
@@ -77,9 +84,22 @@ class FrozenModelArtifactService:
                 not in {"SCADA_DEGRADED", "BAD", "INACTIVE"}
             ]
             result = releases.get(horizon)
-            if result is None or not result.quality_status.startswith("ML_ACTIVE"):
+            if (
+                result is None
+                or not result.quality_status.startswith("ML_ACTIVE")
+                or not result.ml_beats_baseline
+            ):
                 continue
             metrics = json.loads(result.candidate_metrics or "{}")
+            selected_baseline_mae = _selected_baseline_mae(
+                metrics,
+                result.baseline_name,
+            )
+            if (
+                selected_baseline_mae is None
+                or result.mae >= selected_baseline_mae
+            ):
+                continue
             selected_id = next(
                 (
                     key
@@ -144,6 +164,9 @@ class FrozenModelArtifactService:
                     "mape": result.mape,
                     "residual_std": result.residual_std,
                 },
+                "ml_beats_baseline": result.ml_beats_baseline,
+                "selected_baseline_name": result.baseline_name,
+                "selected_baseline_mae": selected_baseline_mae,
             }
 
         if set(horizon_models) != set(range(1, 7)):
@@ -161,8 +184,14 @@ class FrozenModelArtifactService:
             "configured_training_start": settings.MODEL_TRAINING_START_DATE,
             "configured_training_end": settings.MODEL_TRAINING_END_DATE,
             "snapshot_used_for_training": False,
-            "feature_names": [],
-            "fill_values": {},
+            "feature_columns": list(FEATURE_COLUMNS),
+            "feature_names": list(MODEL_VECTOR_FEATURE_NAMES),
+            "feature_vector_length": len(MODEL_VECTOR_FEATURE_NAMES),
+            "calendar_configuration": {
+                "extra_holiday_dates": settings.FORECAST_EXTRA_HOLIDAY_DATES,
+            },
+            "training_source_hashes": self._training_source_hashes(),
+            "training_source_labels": self._training_source_labels(),
             "horizon_models": horizon_models,
             "training_row_count": len(rows),
         }
@@ -207,7 +236,49 @@ class FrozenModelArtifactService:
                     )
                 )
             )
-        return {row.horizon_hours: row for row in rows}
+        latest: dict[int, DemandForecastResult] = {}
+        for row in rows:
+            latest.setdefault(row.horizon_hours, row)
+        return latest
+
+    def _training_source_hashes(self) -> list[str]:
+        with self.session_factory() as session:
+            values = session.scalars(
+                select(ScadaImportRun.source_hash)
+                .join(
+                    ScadaRawMeasurement,
+                    ScadaRawMeasurement.import_run_id == ScadaImportRun.id,
+                )
+                .where(
+                    ScadaImportRun.import_status == "IMPORTED",
+                    ScadaRawMeasurement.start_time
+                    < self.period_policy.training_end_exclusive,
+                    or_(
+                        ScadaRawMeasurement.end_time
+                        > self.period_policy.training_start_at,
+                        (
+                            ScadaRawMeasurement.end_time.is_(None)
+                            & (
+                                ScadaRawMeasurement.start_time
+                                >= self.period_policy.training_start_at
+                            )
+                        ),
+                    ),
+                )
+                .distinct()
+            )
+            return sorted({str(value) for value in values if value})
+
+    def _training_source_labels(self) -> list[str]:
+        with self.session_factory() as session:
+            values = session.scalars(
+                select(ScadaGridSnapshot.source).where(
+                    ScadaGridSnapshot.timestamp >= self.period_policy.training_start_at,
+                    ScadaGridSnapshot.timestamp
+                    < self.period_policy.training_end_exclusive,
+                )
+            )
+            return sorted({str(value) for value in values if value})
 
 
 def _sha256(path: Path) -> str:
@@ -216,6 +287,26 @@ def _sha256(path: Path) -> str:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def _selected_baseline_mae(
+    evidence: dict[str, object],
+    baseline_name: str,
+) -> float | None:
+    entry = evidence.get(f"baseline_{baseline_name}")
+    if not isinstance(entry, dict):
+        entry = next(
+            (
+                item
+                for name, item in evidence.items()
+                if name.startswith("baseline_")
+                and isinstance(item, dict)
+                and item.get("active_baseline") is True
+            ),
+            None,
+        )
+    value = entry.get("mae") if isinstance(entry, dict) else None
+    return float(value) if isinstance(value, (int, float)) else None
 
 
 def _similar_period_row(row: ForecastTrainingRow) -> FrozenSimilarPeriodRow:

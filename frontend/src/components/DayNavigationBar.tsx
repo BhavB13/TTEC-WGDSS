@@ -11,6 +11,12 @@ export default function DayNavigationBar({
   provenance: {
     data_mode: string;
     source_provider: string;
+    source_observation_time?: string | null;
+    source_available_at?: string | null;
+    latest_complete_timestamp?: string | null;
+    forecast_issue_time?: string | null;
+    source_age_seconds?: number | null;
+    is_stale?: boolean;
     model_version?: string | null;
     status: string;
     advisory_only: boolean;
@@ -93,7 +99,27 @@ export default function DayNavigationBar({
         {provenance ? (
           <>
             <span>{provenance.data_mode.replace(/_/g, " ")}</span>
+            <span>{provenance.source_provider}</span>
             <span>{provenance.model_version ?? provenance.status}</span>
+            <span
+              title={[
+                provenance.source_observation_time
+                  ? `Observed ${formatTimestamp(provenance.source_observation_time)}`
+                  : null,
+                provenance.source_available_at
+                  ? `Available ${formatTimestamp(provenance.source_available_at)}`
+                  : null,
+                provenance.forecast_issue_time
+                  ? `Issued ${formatTimestamp(provenance.forecast_issue_time)}`
+                  : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            >
+              {provenance.is_stale
+                ? `STALE · ${formatAge(provenance.source_age_seconds)}`
+                : `Source age ${formatAge(provenance.source_age_seconds)}`}
+            </span>
             {provenance.advisory_only ? <span>ADVISORY ONLY</span> : null}
           </>
         ) : null}
@@ -101,4 +127,16 @@ export default function DayNavigationBar({
       </div>
     </section>
   );
+}
+
+function formatAge(seconds?: number | null) {
+  if (seconds === null || seconds === undefined) return "unknown";
+  if (seconds < 60) return `${seconds}s`;
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m`;
+  return `${Math.floor(seconds / 3600)}h ${Math.floor((seconds % 3600) / 60)}m`;
+}
+
+function formatTimestamp(value: string) {
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString();
 }

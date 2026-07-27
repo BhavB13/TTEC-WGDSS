@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.database.session import SessionLocal
 from app.core.config import settings
-from app.models.demand_forecast import DemandForecastResult
+from app.models.demand_forecast import DemandForecastResult, ScadaReplayForecastResult
 from app.models.scada import ScadaArchiveImportRun, ScadaGridSnapshot
 from app.schemas.model_status import (
     BaselineComparisonResponse,
@@ -118,6 +119,222 @@ class ModelStatusService:
             ]
         )
 
+    def get_frozen_demand_forecast_bundle(
+        self,
+        data_mode: str,
+    ) -> DemandForecastBundleResponse | None:
+        rows = self._latest_frozen_cohort(data_mode)
+        if not rows:
+            return None
+        return DemandForecastBundleResponse(
+            horizons=[_frozen_horizon_response(row) for row in rows]
+        )
+
+    def get_frozen_model_status(self, data_mode: str) -> ModelStatusResponse | None:
+        rows = self._latest_frozen_cohort(data_mode)
+        if not rows:
+            return None
+        primary = rows[0]
+        evidence = _json_object(primary.candidate_metrics)
+        return ModelStatusResponse(
+            active_model=primary.model_name,
+            model_version=primary.model_version,
+            mode=primary.quality_status,
+            trained_through=primary.source_cursor_at,
+            generated_at=primary.generated_at,
+            feature_profile=primary.feature_profile,
+            validation_status=primary.validation_status,
+            training_span_hours=primary.training_span_hours,
+            train_row_count=primary.train_row_count,
+            test_row_count=primary.test_row_count,
+            candidate_metrics=evidence,
+            feature_importance=_json_float_object(primary.feature_importance),
+            fallback_reason=primary.fallback_reason,
+            training_start_at=primary.training_start_at,
+            training_end_at=primary.training_end_at,
+            metrics=ModelMetricsResponse(
+                mae=primary.mae,
+                rmse=primary.rmse,
+                mape=primary.mape,
+                residual_std=primary.residual_std,
+                peak_error_mw=None,
+            ),
+            baseline_comparison=BaselineComparisonResponse(
+                best_baseline=primary.baseline_name,
+                ml_beats_baseline=primary.ml_beats_baseline,
+            ),
+        )
+
+    def get_frozen_operating_risk_payload(
+        self,
+        data_mode: str,
+    ) -> dict[str, object] | None:
+        forecasts = self._latest_frozen_cohort(data_mode)
+        if not forecasts:
+            return None
+        issue_time = forecasts[0].source_cursor_at
+        try:
+            with self.session_factory() as session:
+                scada = session.scalar(
+                    select(ScadaGridSnapshot)
+                    .where(
+                        ScadaGridSnapshot.timestamp <= issue_time,
+                        or_(
+                            ScadaGridSnapshot.available_at.is_(None),
+                            ScadaGridSnapshot.available_at <= issue_time,
+                        ),
+                    )
+                    .order_by(ScadaGridSnapshot.timestamp.desc())
+                    .limit(1)
+                )
+        except SQLAlchemyError:
+            return None
+        if (
+            scada is None
+            or scada.current_demand_mw is None
+            or scada.online_capacity_mw is None
+            or scada.quality_status not in {"GOOD", "USABLE_WITH_WARNING"}
+        ):
+            return None
+
+        one_hour = forecasts[0]
+        profile = tuple(
+            OperatingForecastPoint(
+                horizon_minutes=row.horizon_hours * 60,
+                forecast_demand_mw=row.forecast_demand_mw,
+                forecast_uncertainty_mw=row.forecast_uncertainty_mw,
+                confidence=0.9,
+                forecast_timestamp=row.forecast_timestamp,
+                confidence_lower_mw=row.confidence_lower_mw,
+                confidence_upper_mw=row.confidence_upper_mw,
+                confidence_level=row.confidence_level,
+                uncertainty_source="FROZEN_HOLDOUT_RESIDUALS",
+            )
+            for row in forecasts
+        )
+        result = RiskProbabilityEngine().evaluate(
+            OperatingRiskInput(
+                forecast_demand_mw=one_hour.forecast_demand_mw,
+                forecast_uncertainty_mw=one_hour.forecast_uncertainty_mw,
+                current_demand_mw=scada.current_demand_mw,
+                online_capacity_mw=scada.online_capacity_mw,
+                available_capacity_mw=scada.available_capacity_mw,
+                spinning_reserve_mw=scada.spinning_reserve_mw,
+                historical_validation_mae_mw=one_hour.mae,
+                historical_validation_rmse_mw=one_hour.rmse,
+                forecast_profile=profile,
+                available_capacity_is_verified=not bool(scada.missing_fields.strip()),
+                data_quality_status=scada.quality_status,
+                data_quality_warnings=tuple(
+                    warning
+                    for warning in (
+                        scada.quality_notes,
+                        *_json_string_list(scada.anomaly_flags),
+                    )
+                    if warning
+                ),
+            )
+        )
+        forecast_demand_30m = round(
+            scada.current_demand_mw
+            + (one_hour.forecast_demand_mw - scada.current_demand_mw) * 0.5,
+            4,
+        )
+        return {
+            "engine_version": result.engine_version,
+            "policy_status": result.policy_status,
+            "probability_score": result.probability_score,
+            "risk_level": result.risk_level,
+            "forecast_demand_30m": forecast_demand_30m,
+            "forecast_demand_60m": one_hour.forecast_demand_mw,
+            "recommendation": _dashboard_recommendation(result.recommendation),
+            "factors": result.reasons,
+            "reason": "; ".join(result.reasons),
+            **risk_result_details(result),
+        }
+
+    def _latest_frozen_cohort(
+        self,
+        data_mode: str,
+    ) -> list[ScadaReplayForecastResult]:
+        expected_issue_time = (
+            self._expected_batch_issue_time()
+            if data_mode == "BATCH_SCADA_EXPORT"
+            else None
+        )
+        if data_mode == "BATCH_SCADA_EXPORT" and expected_issue_time is None:
+            return []
+        try:
+            with self.session_factory() as session:
+                rows = list(
+                    session.scalars(
+                        select(ScadaReplayForecastResult).order_by(
+                            ScadaReplayForecastResult.source_cursor_at.desc(),
+                            ScadaReplayForecastResult.horizon_hours,
+                        )
+                    )
+                )
+        except SQLAlchemyError:
+            return []
+        cohorts: dict[datetime, list[ScadaReplayForecastResult]] = {}
+        for row in rows:
+            evidence = _json_object(row.candidate_metrics)
+            if (
+                row.quality_status != "FROZEN_MODEL_INFERENCE"
+                or evidence.get("data_mode") != data_mode
+                or (
+                    expected_issue_time is not None
+                    and row.source_cursor_at != expected_issue_time
+                )
+            ):
+                continue
+            cohorts.setdefault(row.source_cursor_at, []).append(row)
+        for cohort in cohorts.values():
+            ordered = sorted(cohort, key=lambda item: item.horizon_hours)
+            if {row.horizon_hours for row in ordered} == set(range(1, 7)):
+                return ordered
+        return []
+
+    def _expected_batch_issue_time(self) -> datetime | None:
+        now = datetime.now(ZoneInfo("America/Port_of_Spain")).replace(
+            tzinfo=None
+        )
+        try:
+            with self.session_factory() as session:
+                snapshot = session.scalar(
+                    select(ScadaGridSnapshot)
+                    .where(
+                        ScadaGridSnapshot.quality_status.in_(
+                            ("GOOD", "USABLE_WITH_WARNING")
+                        ),
+                        ScadaGridSnapshot.current_demand_mw.is_not(None),
+                        ScadaGridSnapshot.temperature_c.is_not(None),
+                        ScadaGridSnapshot.spinning_reserve_mw.is_not(None),
+                        ScadaGridSnapshot.available_capacity_mw.is_not(None),
+                        ScadaGridSnapshot.online_capacity_mw.is_not(None),
+                        ScadaGridSnapshot.missing_fields == "",
+                        ScadaGridSnapshot.timestamp <= now,
+                        or_(
+                            ScadaGridSnapshot.available_at.is_(None),
+                            ScadaGridSnapshot.available_at <= now,
+                        ),
+                    )
+                    .order_by(ScadaGridSnapshot.timestamp.desc())
+                    .limit(1)
+                )
+        except SQLAlchemyError:
+            return None
+        if snapshot is None:
+            return None
+        available_at = snapshot.available_at or snapshot.timestamp
+        floored = available_at.replace(minute=0, second=0, microsecond=0)
+        issue_time = (
+            floored
+            if available_at == floored
+            else floored + timedelta(hours=1)
+        )
+        return issue_time if issue_time <= now else None
+
     def get_model_status(self) -> ModelStatusResponse | None:
         try:
             with self.session_factory() as session:
@@ -168,8 +385,13 @@ class ModelStatusService:
             ),
         )
 
-    def get_scada_status(self) -> ScadaStatusResponse | None:
-        latest = self.get_latest_scada_snapshot()
+    def get_scada_status(
+        self,
+        *,
+        mode: str = "historical_replay",
+        as_of: datetime | None = None,
+    ) -> ScadaStatusResponse | None:
+        latest = self.get_latest_scada_snapshot(as_of=as_of)
 
         if latest is None:
             return None
@@ -194,8 +416,13 @@ class ModelStatusService:
             if item.missing_tags
         ]
         return ScadaStatusResponse(
-            mode="historical_replay",
+            mode=mode,
             source=latest.source,
+            source_provider=(
+                "batch_scada_export"
+                if mode == "batch_scada_export"
+                else "csv_trend_export"
+            ),
             latest_snapshot=latest.timestamp,
             available_at=latest.available_at or latest.timestamp,
             quality_status=latest.quality_status,
@@ -365,11 +592,25 @@ class ModelStatusService:
         actual_seconds = (forecast_timestamp - scada_timestamp).total_seconds()
         return 0 < actual_seconds <= expected_seconds + 900
 
-    def get_latest_scada_snapshot(self) -> ScadaGridSnapshot | None:
+    def get_latest_scada_snapshot(
+        self,
+        *,
+        as_of: datetime | None = None,
+    ) -> ScadaGridSnapshot | None:
         try:
             with self.session_factory() as session:
+                query = select(ScadaGridSnapshot)
+                if as_of is not None:
+                    query = query.where(
+                        ScadaGridSnapshot.timestamp <= as_of.replace(tzinfo=None),
+                        or_(
+                            ScadaGridSnapshot.available_at.is_(None),
+                            ScadaGridSnapshot.available_at
+                            <= as_of.replace(tzinfo=None),
+                        ),
+                    )
                 return session.scalar(
-                    select(ScadaGridSnapshot).order_by(ScadaGridSnapshot.timestamp.desc())
+                    query.order_by(ScadaGridSnapshot.timestamp.desc()).limit(1)
                 )
         except SQLAlchemyError:
             return None
@@ -379,6 +620,46 @@ def _dashboard_recommendation(recommendation: str) -> str:
     if recommendation == "PREPARE ADDITIONAL GENERATION / START ADDITIONAL TURBINE":
         return "START ADDITIONAL TURBINE"
     return recommendation
+
+
+def _frozen_horizon_response(
+    row: ScadaReplayForecastResult,
+) -> DemandForecastHorizonResponse:
+    return DemandForecastHorizonResponse(
+        horizon_hours=row.horizon_hours,
+        forecast_timestamp=row.forecast_timestamp,
+        forecast_demand_mw=row.forecast_demand_mw,
+        forecast_uncertainty_mw=row.forecast_uncertainty_mw,
+        model_name=row.model_name,
+        model_version=row.model_version,
+        baseline_name=row.baseline_name,
+        baseline_forecast_mw=row.baseline_forecast_mw,
+        quality_status=row.quality_status,
+        feature_timestamp=row.feature_timestamp,
+        generated_at=row.generated_at,
+        feature_profile=row.feature_profile,
+        validation_status=row.validation_status,
+        training_rows=row.train_row_count + row.test_row_count,
+        confidence_lower_mw=row.confidence_lower_mw,
+        confidence_upper_mw=row.confidence_upper_mw,
+        confidence_level=row.confidence_level,
+        p10_demand_mw=row.p10_demand_mw,
+        p50_demand_mw=row.p50_demand_mw,
+        p90_demand_mw=row.p90_demand_mw,
+        training_start_at=row.training_start_at,
+        training_end_at=row.training_end_at,
+        feature_importance=_json_float_object(row.feature_importance),
+        fallback_reason=row.fallback_reason,
+        temperature_load_correlation=row.temperature_load_correlation,
+        similar_period_forecast_mw=row.similar_period_forecast_mw,
+        similar_examples=_json_list(row.similar_examples),
+        contributing_factors=_json_string_list(row.contributing_factors),
+        mae=row.mae,
+        rmse=row.rmse,
+        mape=row.mape,
+        residual_std=row.residual_std,
+        peak_error_mw=None,
+    )
 
 
 def _as_utc(value: datetime) -> datetime:

@@ -607,7 +607,10 @@ export interface DashboardSnapshot {
     source_provider: string;
     source_observation_time?: string | null;
     source_available_at?: string | null;
+    latest_complete_timestamp?: string | null;
     forecast_issue_time?: string | null;
+    source_age_seconds?: number | null;
+    is_stale?: boolean;
     model_version?: string | null;
     artifact_hash?: string | null;
     training_cutoff?: string | null;

@@ -373,7 +373,8 @@ def test_june_scada_overlay_maps_completed_interval_without_future_leakage(tmp_p
                 )
             )
         source_cursor = datetime(2026, 6, 15, 10)
-        for horizon, demand in ((1, 1111.0), (2, 1122.0), (6, 1166.0)):
+        for horizon in range(1, 7):
+            demand = 1100.0 + 11.0 * horizon
             session.add(
                 ScadaReplayForecastResult(
                     source_cursor_at=source_cursor,
@@ -383,22 +384,28 @@ def test_june_scada_overlay_maps_completed_interval_without_future_leakage(tmp_p
                     forecast_demand_mw=demand,
                     forecast_uncertainty_mw=20.0 + horizon,
                     model_name="HistGradientBoostingRegressor",
-                    model_version="demand-forecast-v2.0",
-                    baseline_name="persistence",
+                    model_version="demand-forecast-v5.0",
+                    baseline_name="release-gated",
                     baseline_forecast_mw=demand - 10,
-                    quality_status="ML_ACTIVE_DEGRADED",
+                    quality_status="FROZEN_MODEL_INFERENCE",
                     mae=12.5,
                     rmse=16.0,
                     mape=1.1,
                     residual_std=15.0,
                     baseline_mae=20.0,
                     ml_beats_baseline=True,
-                    feature_profile="demand_weather_v2",
-                    validation_status="PROTOTYPE",
+                    feature_profile="demand_weather_grid_state_v5",
+                    validation_status="RELEASED",
                     training_span_hours=335,
                     train_row_count=250,
                     test_row_count=63,
-                    candidate_metrics='{"active": {"model": "HistGradientBoostingRegressor"}}',
+                    candidate_metrics=(
+                        '{"active": {"model": "HistGradientBoostingRegressor"},'
+                        '"artifact_hash": "test-release",'
+                        '"data_mode": "HISTORICAL_REPLAY"}'
+                    ),
+                    training_start_at=datetime(2025, 10, 1),
+                    training_end_at=datetime(2026, 5, 31, 23),
                     training_rows=313,
                     generated_at=datetime(2026, 7, 15, tzinfo=timezone.utc),
                 )
@@ -474,7 +481,7 @@ def test_june_scada_overlay_maps_completed_interval_without_future_leakage(tmp_p
     assert context["risk_payload"]["forecast_demand_60m"] == 1111
     assert [
         item.horizon_hours for item in context["demand_forecast"].horizons
-    ] == [1, 2, 6]
+    ] == [1, 2, 3, 4, 5, 6]
     assert context["model_status"].active_model == "HistGradientBoostingRegressor"
     assert context["model_status"].baseline_comparison.ml_beats_baseline is True
     assert context["scada_status"].latest_snapshot == datetime(2026, 6, 15, 10)
@@ -500,7 +507,7 @@ def test_june_scada_overlay_maps_completed_interval_without_future_leakage(tmp_p
         for point in ensemble_context["replay"].full_day_load_forecast
     }
     assert ensemble_chart[11].weather_source_count == 3
-    assert ensemble_chart[11].forecast_demand_mw != 1111
+    assert ensemble_chart[11].forecast_demand_mw == 1111
     assert (
         ensemble_context["demand_forecast"].horizons[0].forecast_demand_mw
         == ensemble_chart[11].forecast_demand_mw

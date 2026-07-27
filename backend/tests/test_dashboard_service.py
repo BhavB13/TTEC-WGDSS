@@ -6,7 +6,10 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
 from app.models.base import Base
-from app.models.demand_forecast import DemandForecastResult
+from app.models.demand_forecast import (
+    DemandForecastResult,
+    ScadaReplayForecastResult,
+)
 from app.models.scada import ScadaGridSnapshot
 from app.services.dashboard_service import DashboardService
 from app.services.model_status_service import ModelStatusService
@@ -584,3 +587,158 @@ def test_dashboard_selects_weather_nearest_requested_forecast_horizon():
     )
 
     assert selected is items[1]
+
+
+@pytest.mark.asyncio
+async def test_batch_dashboard_uses_batch_provider_and_frozen_provenance(
+    tmp_path,
+):
+    session_factory = _model_session_factory(tmp_path)
+    now = datetime.now(ZoneInfo("America/Port_of_Spain")).replace(
+        tzinfo=None,
+        microsecond=0,
+    )
+    available_at = now.replace(minute=0, second=0)
+    observed_at = available_at - timedelta(hours=1)
+    with session_factory() as session:
+        session.add(
+            ScadaGridSnapshot(
+                timestamp=observed_at,
+                available_at=available_at,
+                current_demand_mw=1080.0,
+                temperature_c=29.0,
+                spinning_reserve_mw=95.0,
+                available_capacity_mw=1400.0,
+                online_capacity_mw=1280.0,
+                reserve_margin_mw=320.0,
+                reserve_margin_percent=29.63,
+                online_spare_mw=200.0,
+                quality_status="GOOD",
+                missing_fields="",
+                coverage_percent=100.0,
+                source="batch-export.csv",
+            )
+        )
+        for horizon in range(1, 7):
+            session.add(
+                ScadaReplayForecastResult(
+                    source_cursor_at=available_at,
+                    feature_timestamp=available_at,
+                    forecast_timestamp=available_at + timedelta(hours=horizon),
+                    horizon_hours=horizon,
+                    forecast_demand_mw=1100.0 + 10.0 * horizon,
+                    forecast_uncertainty_mw=20.0,
+                    model_name="Frozen direct-horizon ensemble",
+                    model_version="demand-forecast-v5.0",
+                    baseline_name="release-gated",
+                    baseline_forecast_mw=1090.0 + 10.0 * horizon,
+                    quality_status="FROZEN_MODEL_INFERENCE",
+                    mae=10.0,
+                    rmse=12.0,
+                    mape=1.0,
+                    residual_std=12.0,
+                    baseline_mae=15.0,
+                    ml_beats_baseline=True,
+                    feature_profile="demand_weather_grid_state_v5",
+                    validation_status="RELEASED",
+                    training_span_hours=5000,
+                    train_row_count=4000,
+                    test_row_count=1000,
+                    candidate_metrics=(
+                        '{"artifact_hash":"released-hash",'
+                        '"data_mode":"BATCH_SCADA_EXPORT",'
+                        '"source_provider":"BATCH_EXPORT"}'
+                    ),
+                    confidence_lower_mw=1060.0 + 10.0 * horizon,
+                    confidence_upper_mw=1140.0 + 10.0 * horizon,
+                    confidence_level=0.9,
+                    p10_demand_mw=1060.0 + 10.0 * horizon,
+                    p50_demand_mw=1100.0 + 10.0 * horizon,
+                    p90_demand_mw=1140.0 + 10.0 * horizon,
+                    training_start_at=datetime(2025, 10, 1),
+                    training_end_at=datetime(2026, 5, 31, 23),
+                    feature_importance="{}",
+                    similar_examples="[]",
+                    contributing_factors='["Frozen model evidence"]',
+                    training_rows=5000,
+                    generated_at=datetime.now(timezone.utc),
+                )
+            )
+        session.commit()
+
+    class BatchGridService:
+        async def get_grid_status(self):
+            return {
+                "timestamp": observed_at,
+                "received_at": available_at,
+                "current_demand_mw": 1080.0,
+                "current_generation_mw": 1280.0,
+                "total_available_capacity_mw": 1400.0,
+                "reserve_margin_percent": 29.63,
+                "spinning_reserve_mw": 95.0,
+                "spinning_reserve_source": "GSYS SYSTEM_CORRECTED_SPIN_TOTAL",
+                "grid_status": "OBSERVED",
+                "demand_period": "BATCH",
+                "source_provider": "BatchScadaExportProvider",
+                "generation_units": [],
+                "quality_status": "GOOD",
+                "missing_fields": [],
+            }
+
+        async def get_generation_status(self):
+            return []
+
+    snapshot = await DashboardService(
+        weather_service=FakeWeatherService(),
+        grid_service=BatchGridService(),
+        calibration_service=NoCalibrationService(),
+        model_status_service=ModelStatusService(
+            session_factory=session_factory
+        ),
+        persistence_service=RecordingPersistenceService(),
+    ).get_snapshot(days=1)
+
+    assert snapshot.inference_provenance is not None
+    assert snapshot.inference_provenance.data_mode == "BATCH_SCADA_EXPORT"
+    assert (
+        snapshot.inference_provenance.source_provider
+        == "batch_scada_export"
+    )
+    assert snapshot.inference_provenance.source_observation_time == observed_at
+    assert snapshot.inference_provenance.source_available_at == available_at
+    assert snapshot.inference_provenance.latest_complete_timestamp == observed_at
+    assert snapshot.inference_provenance.forecast_issue_time == available_at
+    assert snapshot.inference_provenance.artifact_hash == "released-hash"
+    assert snapshot.inference_provenance.training_cutoff == datetime(
+        2026,
+        5,
+        31,
+        23,
+    )
+    assert snapshot.inference_provenance.is_stale is False
+    assert snapshot.data_quality.grid_status == "BATCH_SCADA_EXPORT"
+    assert any(
+        "not a continuous or live SCADA connection" in note
+        for note in snapshot.data_quality.notes
+    )
+    assert snapshot.demand_forecast is not None
+    assert [item.horizon_hours for item in snapshot.demand_forecast.horizons] == [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+    ]
+
+    with session_factory() as session:
+        rows = list(session.scalars(select(ScadaReplayForecastResult)))
+        for row in rows:
+            row.source_cursor_at = available_at - timedelta(hours=1)
+        session.commit()
+    assert (
+        ModelStatusService(
+            session_factory=session_factory
+        ).get_frozen_model_status("BATCH_SCADA_EXPORT")
+        is None
+    )

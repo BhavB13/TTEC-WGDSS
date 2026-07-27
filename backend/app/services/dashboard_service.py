@@ -5,6 +5,7 @@ from datetime import date, datetime, timezone
 import math
 from typing import Any
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from app.core.config import settings
 from app.schemas.dashboard import (
@@ -65,6 +66,7 @@ class DashboardService:
             and weather_service is None
             and grid_service is None
             and settings.DEMO_REPLAY_ENABLED
+            and settings.GRID_PROVIDER.strip().lower() == "mock"
         ):
             self.demo_replay_service = DemoReplayService(
                 live_weather_service=self.weather_service,
@@ -154,6 +156,10 @@ class DashboardService:
             self._last_generation_units = generation_units
 
         grid_status = {**grid_status, "generation_units": generation_units}
+        data_mode = self._data_mode(
+            replay_active=replay_context is not None,
+            source_provider=str(grid_status.get("source_provider", "")),
+        )
         present_at = (
             replay_context["scada_status"].latest_snapshot
             if replay_context is not None
@@ -281,21 +287,35 @@ class DashboardService:
         weather_age_seconds = (
             0 if period_is_archived else self._age_seconds(weather.get("timestamp"))
         )
+        grid_freshness_timestamp = (
+            grid_status.get("received_at")
+            if data_mode == "BATCH_SCADA_EXPORT"
+            else grid_status.get("timestamp")
+        )
         grid_age_seconds = (
-            0 if period_is_archived else self._age_seconds(grid_status.get("timestamp"))
+            0
+            if period_is_archived
+            else self._age_seconds(grid_freshness_timestamp)
         )
         grid_quality = str(grid_status.get("quality_status", "GOOD")).upper()
         grid_missing_fields = grid_status.get("missing_fields", [])
+        grid_stale_after_seconds = (
+            settings.MODEL_FORECAST_STALE_AFTER_SECONDS
+            if data_mode == "BATCH_SCADA_EXPORT"
+            else settings.GRID_STALE_AFTER_SECONDS
+        )
         grid_is_stale = (
             grid_age_seconds is not None
-            and grid_age_seconds > settings.GRID_STALE_AFTER_SECONDS
+            and grid_age_seconds > grid_stale_after_seconds
         )
         weather_is_stale = (
             weather_age_seconds is not None
             and weather_age_seconds > settings.DATA_STALE_AFTER_SECONDS
         )
         acceptable_grid_quality = (
-            {"GOOD", "UNCERTAIN"} if period_is_archived else {"GOOD"}
+            {"GOOD", "UNCERTAIN"}
+            if period_is_archived or data_mode == "BATCH_SCADA_EXPORT"
+            else {"GOOD"}
         )
         decision_inhibited = (
             weather_is_stale
@@ -304,20 +324,40 @@ class DashboardService:
             or bool(grid_missing_fields)
         )
         live_model_status = (
-            self.model_status_service.get_model_status()
+            self.model_status_service.get_frozen_model_status(data_mode)
+            if data_mode == "BATCH_SCADA_EXPORT"
+            else self.model_status_service.get_model_status()
             if replay_context is None and not previous_day_active
             else None
         )
-        if decision_inhibited:
+        batch_model_unavailable = (
+            data_mode == "BATCH_SCADA_EXPORT"
+            and live_model_status is None
+        )
+        if batch_model_unavailable:
+            degradation_notes.append(
+                "No complete frozen-model forecast matches the latest batch "
+                "SCADA issue boundary"
+            )
+        if decision_inhibited or batch_model_unavailable:
             probability_payload = self.recommendation_engine.unavailable(
                 float(grid_status["current_demand_mw"]),
-                "Required weather or grid telemetry is stale, incomplete, or bad; "
-                "recommendation inhibited",
+                (
+                    "A complete frozen-model forecast is unavailable for the "
+                    "latest batch SCADA boundary; recommendation inhibited"
+                    if batch_model_unavailable
+                    else "Required weather or grid telemetry is stale, incomplete, "
+                    "or bad; recommendation inhibited"
+                ),
             )
         else:
             cached_operating_risk = (
                 None
                 if previous_day_active
+                else self.model_status_service.get_frozen_operating_risk_payload(
+                    data_mode
+                )
+                if data_mode == "BATCH_SCADA_EXPORT"
                 else self.model_status_service.get_operating_risk_payload()
             )
             probability_payload = (
@@ -416,6 +456,15 @@ class DashboardService:
             demand_forecast = None
             model_status = None
             scada_status = None
+        elif data_mode == "BATCH_SCADA_EXPORT":
+            demand_forecast = (
+                self.model_status_service.get_frozen_demand_forecast_bundle(data_mode)
+            )
+            model_status = live_model_status
+            scada_status = self.model_status_service.get_scada_status(
+                mode="batch_scada_export",
+                as_of=self._parse_timestamp(grid_status.get("received_at")),
+            )
         else:
             demand_forecast = self.model_status_service.get_demand_forecast_bundle()
             model_status = live_model_status
@@ -438,6 +487,7 @@ class DashboardService:
                 weather_cache_fallback=weather_fallback,
                 replay_active=replay_active or previous_day_active,
                 forecast_items=forecast,
+                data_mode=data_mode,
             ),
             demand_forecast=demand_forecast,
             model_status=model_status,
@@ -450,13 +500,7 @@ class DashboardService:
             capacity_plan=capacity_plan,
             time_context=time_context,
             inference_provenance=InferenceProvenanceResponse(
-                data_mode=(
-                    "HISTORICAL_REPLAY"
-                    if replay_context is not None
-                    else "MOCK"
-                    if "mock" in grid_response.source_provider.lower()
-                    else "LIVE_READ_ONLY"
-                ),
+                data_mode=data_mode,
                 source_provider=(
                     scada_status.source_provider
                     if scada_status is not None
@@ -468,13 +512,31 @@ class DashboardService:
                     else grid_response.timestamp
                 ),
                 source_available_at=(
-                    scada_status.available_at
+                    grid_response.received_at
+                    if data_mode == "BATCH_SCADA_EXPORT"
+                    else scada_status.available_at
+                    if scada_status is not None
+                    else grid_response.timestamp
+                ),
+                latest_complete_timestamp=(
+                    grid_response.timestamp
+                    if data_mode == "BATCH_SCADA_EXPORT"
+                    else scada_status.latest_snapshot
                     if scada_status is not None
                     else grid_response.timestamp
                 ),
                 forecast_issue_time=(
-                    model_status.generated_at if model_status is not None else None
+                    model_status.trained_through
+                    if model_status is not None
+                    and model_status.mode == "FROZEN_MODEL_INFERENCE"
+                    else model_status.generated_at
+                    if model_status is not None
+                    else None
                 ),
+                source_age_seconds=(
+                    0 if data_mode == "HISTORICAL_REPLAY" else grid_age_seconds
+                ),
+                is_stale=grid_is_stale,
                 model_version=(
                     model_status.model_version if model_status is not None else None
                 ),
@@ -498,6 +560,19 @@ class DashboardService:
                 snapshot.data_quality.notes.append("Historical persistence unavailable")
                 snapshot.data_quality.overall_status = "DEGRADED"
         return snapshot
+
+    @staticmethod
+    def _data_mode(*, replay_active: bool, source_provider: str) -> str:
+        if replay_active:
+            return "HISTORICAL_REPLAY"
+        normalized = source_provider.strip().lower()
+        if "batchscadaexport" in normalized or "batch_scada_export" in normalized:
+            return "BATCH_SCADA_EXPORT"
+        if "experimental" in normalized or "excelsnapshot" in normalized:
+            return "EXPERIMENTAL_SNAPSHOT"
+        if "mock" in normalized:
+            return "MOCK"
+        return "LIVE_READ_ONLY"
 
     @staticmethod
     def _parse_timestamp(value: object) -> datetime | None:
@@ -733,14 +808,26 @@ class DashboardService:
         weather_cache_fallback: bool = False,
         replay_active: bool = False,
         forecast_items: list[dict[str, Any]] | None = None,
+        data_mode: str | None = None,
     ) -> DataQualityResponse:
         age_seconds = 0 if replay_active else self._age_seconds(weather.timestamp)
-        grid_age_seconds = 0 if replay_active else self._age_seconds(grid.timestamp)
+        batch_export = data_mode == "BATCH_SCADA_EXPORT"
+        grid_freshness_timestamp = grid.received_at if batch_export else grid.timestamp
+        grid_age_seconds = (
+            0
+            if replay_active
+            else self._age_seconds(grid_freshness_timestamp)
+        )
 
         stale = age_seconds is not None and age_seconds > settings.DATA_STALE_AFTER_SECONDS
         grid_stale = (
             grid_age_seconds is not None
-            and grid_age_seconds > settings.GRID_STALE_AFTER_SECONDS
+            and grid_age_seconds
+            > (
+                settings.MODEL_FORECAST_STALE_AFTER_SECONDS
+                if batch_export
+                else settings.GRID_STALE_AFTER_SECONDS
+            )
         )
         fallback_used = (
             self.weather_service.last_current_fallback_used
@@ -829,7 +916,11 @@ class DashboardService:
                 stale
                 or grid_stale
                 or grid_quality
-                not in ({"GOOD", "UNCERTAIN"} if replay_active else {"GOOD"})
+                not in (
+                    {"GOOD", "UNCERTAIN"}
+                    if replay_active or batch_export
+                    else {"GOOD"}
+                )
                 or grid.missing_fields
             )
             else ("SIMULATION" if simulated_grid else "AVAILABLE")
@@ -840,6 +931,8 @@ class DashboardService:
             grid_status = "STALE"
         elif grid_quality in {"BAD", "UNCERTAIN"}:
             grid_status = grid_quality
+        elif batch_export:
+            grid_status = "BATCH_SCADA_EXPORT"
         else:
             grid_status = "SIMULATED_REPLAY" if replay_active else ("SIMULATED" if simulated_grid else "LIVE")
 
@@ -858,6 +951,11 @@ class DashboardService:
                 notes.append(
                     "Weather and grid measurements follow the persisted demonstration replay cursor"
                 )
+        if batch_export:
+            notes.append(
+                "Grid telemetry comes from a periodic batch SCADA export; "
+                "it is not a continuous or live SCADA connection"
+            )
 
         return DataQualityResponse(
             overall_status=(
@@ -922,7 +1020,8 @@ class DashboardService:
             except ValueError:
                 return None
         if observed.tzinfo is None:
-            observed = observed.replace(tzinfo=timezone.utc)
+            observed = observed.replace(tzinfo=ZoneInfo("America/Port_of_Spain"))
+        observed = observed.astimezone(timezone.utc)
         return max(0, int((datetime.now(timezone.utc) - observed).total_seconds()))
 
     @staticmethod

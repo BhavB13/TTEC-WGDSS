@@ -93,6 +93,11 @@ class ExperimentalForecastPoint(BaseModel):
     model_version: str
     status: Literal["MODEL_INFERENCE", "REFERENCE_ONLY"]
     input_quality: str
+    validation_mae_mw: float | None = None
+    validation_rmse_mw: float | None = None
+    validation_mape_percent: float | None = None
+    validation_residual_std_mw: float | None = None
+    selection_evidence: dict[str, object] = Field(default_factory=dict)
     reasons: list[str] = Field(default_factory=list)
 
 

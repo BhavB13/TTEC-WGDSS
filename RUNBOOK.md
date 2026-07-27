@@ -183,6 +183,17 @@ range, row count, and horizons. The loader rejects a training end after May 31,
 2026 or metadata indicating that a new snapshot entered training. Joblib files
 are deployment artifacts and are intentionally excluded from Git.
 
+After release review, pin the exact printed hash in `backend/.env`:
+
+```dotenv
+FROZEN_DEMAND_MODEL_ARTIFACT_PATH=var/models/wgdss-demand-v5.joblib
+FROZEN_DEMAND_MODEL_ARTIFACT_SHA256=<reviewed-sha256>
+```
+
+The hash is verified before deserialization. A missing, corrupt, incompatible,
+post-May-trained, or hash-mismatched artifact makes direct operational
+forecasting unavailable. It must not trigger runtime retraining.
+
 ## Intermittent SCADA Export Batch
 
 Place completed `.csv` or `.zip` exports in the configured inbox, then run:
@@ -192,18 +203,36 @@ cd backend
 venv\Scripts\python.exe scripts\run_scada_batch.py
 ```
 
+Recommended batch dashboard settings:
+
+```dotenv
+GRID_PROVIDER=batch_scada_export
+DEMO_REPLAY_ENABLED=false
+SCADA_BATCH_INPUT_DIR=var/scada_batch/inbox
+SCADA_BATCH_STATE_PATH=var/scada_batch/state.json
+SCADA_BATCH_FILE_STABLE_SECONDS=60
+```
+
 The worker:
 
 - waits until each file has stopped changing for the configured stability time;
 - imports unseen hashes and preserves raw quality/provenance;
 - rebuilds duration-weighted hourly snapshots;
-- advances the complete-data watermark at most once;
-- issues a frozen forecast only when that watermark advances;
+- advances the complete-data watermark from all five accepted fields;
+- waits for the aligned issue boundary instead of forecasting from an
+  unfinished civil hour;
+- retries a failed issue without reimporting or skipping the source boundary;
+- advances the successful-forecast watermark only after all six frozen
+  horizons persist;
 - writes a machine-readable state/run summary; and
 - labels the source `BATCH_SCADA_EXPORT`, never live SCADA.
 
 This command is suitable for an approved external scheduler. It must not be
 run inside a FastAPI request or used to imply a continuous OSI connection.
+Renaming an already processed file does not reimport it because deduplication
+uses source content hashes. A `WAITING_FOR_ISSUE_BOUNDARY` result is expected
+when the latest interval is complete but its aligned issue time is still in the
+future.
 
 ## Before Editing
 

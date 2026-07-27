@@ -34,7 +34,13 @@ def main() -> int:
         ),
     ).run()
     print(json.dumps(asdict(result), indent=2))
-    return 1 if any(item.status == "FAILED" for item in result.files) else 0
+    failed = any(item.status == "FAILED" for item in result.files)
+    forecast_failed = result.forecast_status in {
+        "FAILED",
+        "UNAVAILABLE",
+        "CALLBACK_NOT_CONFIGURED",
+    }
+    return 1 if failed or forecast_failed else 0
 
 
 if __name__ == "__main__":

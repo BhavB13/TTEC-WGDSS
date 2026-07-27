@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import json
 import math
 from dataclasses import dataclass
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from app.core.config import settings
 from app.database.session import SessionLocal
@@ -36,6 +38,10 @@ class OperationalForecastIssue:
     model_version: str | None
     artifact_hash: str | None
     training_end_at: datetime | None
+    feature_fingerprint: str | None
+    weather_sources: tuple[str, ...]
+    weather_issued_through: datetime | None
+    source_quality_status: str | None
     horizons: tuple[IssuedRiskHorizon, ...]
     warnings: tuple[str, ...]
 
@@ -76,18 +82,78 @@ class OperationalForecastOrchestrator:
                 metadata=metadata,
                 snapshot=snapshot,
             )
-        ScadaReplayForecastService(
+        source_available_at = snapshot.available_at or snapshot.timestamp
+        source_age_seconds = (
+            _naive(issue_time) - _naive(source_available_at)
+        ).total_seconds()
+        if (
+            source_age_seconds < 0
+            or source_age_seconds > settings.MODEL_FORECAST_STALE_AFTER_SECONDS
+        ):
+            return self._unavailable(
+                issue_time,
+                data_mode,
+                source_provider,
+                "Current TRA source boundary is stale or not yet available",
+                metadata=metadata,
+                snapshot=snapshot,
+            )
+        refresh = ScadaReplayForecastService(
             session_factory=self.session_factory
         ).refresh(
             issue_time,
             source_provider=source_provider,
             data_mode=data_mode,
         )
+        if refresh.status != "READY":
+            return self._unavailable(
+                issue_time,
+                data_mode,
+                source_provider,
+                "Frozen forecast issue failed: " + "; ".join(refresh.warnings),
+                metadata=metadata,
+                snapshot=snapshot,
+            )
         forecasts = self._forecasts(issue_time)
+        if (
+            {row.horizon_hours for row in forecasts} != set(range(1, 7))
+            or any(row.quality_status != "FROZEN_MODEL_INFERENCE" for row in forecasts)
+        ):
+            return self._unavailable(
+                issue_time,
+                data_mode,
+                source_provider,
+                "A complete released +1h through +6h forecast cohort is unavailable",
+                metadata=metadata,
+                snapshot=snapshot,
+            )
         horizons = tuple(
             _risk_horizon(row, snapshot.online_capacity_mw)
             for row in forecasts
         )
+        evidence = [
+            _json_object(row.candidate_metrics) for row in forecasts
+        ]
+        fingerprints = {
+            str(item["feature_fingerprint"])
+            for item in evidence
+            if item.get("feature_fingerprint")
+        }
+        weather_sources = tuple(
+            sorted(
+                {
+                    str(item["weather_source"])
+                    for item in evidence
+                    if item.get("weather_source")
+                }
+            )
+        )
+        weather_issue_times = [
+            parsed
+            for item in evidence
+            if (parsed := _parse_datetime(item.get("weather_issued_at")))
+            is not None
+        ]
         if not horizons:
             return self._unavailable(
                 issue_time,
@@ -107,8 +173,26 @@ class OperationalForecastOrchestrator:
             model_version=metadata.model_version,
             artifact_hash=metadata.artifact_hash,
             training_end_at=metadata.training_end_at,
+            feature_fingerprint=(
+                next(iter(fingerprints)) if len(fingerprints) == 1 else None
+            ),
+            weather_sources=weather_sources,
+            weather_issued_through=max(weather_issue_times, default=None),
+            source_quality_status=snapshot.quality_status,
             horizons=horizons,
-            warnings=tuple(metadata.warnings),
+            warnings=tuple(
+                dict.fromkeys(
+                    (
+                        *metadata.warnings,
+                        *refresh.warnings,
+                        *(
+                            ("Forecast horizons have inconsistent feature fingerprints",)
+                            if len(fingerprints) > 1
+                            else ()
+                        ),
+                    )
+                )
+            ),
         )
 
     def _snapshot_as_of(self, issue_time: datetime) -> ScadaGridSnapshot | None:
@@ -117,7 +201,10 @@ class OperationalForecastOrchestrator:
                 select(ScadaGridSnapshot)
                 .where(
                     ScadaGridSnapshot.timestamp <= _naive(issue_time),
-                    ScadaGridSnapshot.available_at <= _naive(issue_time),
+                    or_(
+                        ScadaGridSnapshot.available_at.is_(None),
+                        ScadaGridSnapshot.available_at <= _naive(issue_time),
+                    ),
                 )
                 .order_by(ScadaGridSnapshot.timestamp.desc())
                 .limit(1)
@@ -156,6 +243,12 @@ class OperationalForecastOrchestrator:
             model_version=metadata.model_version if metadata else None,
             artifact_hash=metadata.artifact_hash if metadata else None,
             training_end_at=metadata.training_end_at if metadata else None,
+            feature_fingerprint=None,
+            weather_sources=(),
+            weather_issued_through=None,
+            source_quality_status=(
+                snapshot.quality_status if snapshot else None
+            ),
             horizons=(),
             warnings=(warning,),
         )
@@ -181,4 +274,25 @@ def _risk_horizon(
 
 
 def _naive(value: datetime) -> datetime:
-    return value.replace(tzinfo=None)
+    if value.tzinfo is None:
+        return value
+    return value.astimezone(ZoneInfo("America/Port_of_Spain")).replace(
+        tzinfo=None
+    )
+
+
+def _json_object(value: str) -> dict[str, object]:
+    try:
+        parsed = json.loads(value or "{}")
+    except (TypeError, ValueError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def _parse_datetime(value: object) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None

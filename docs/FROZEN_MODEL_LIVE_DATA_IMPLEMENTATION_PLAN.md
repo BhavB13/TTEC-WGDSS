@@ -244,3 +244,7 @@ Implemented on `experiment/live-scada-snapshot`:
 
 The generated `.joblib` file is not source control content. Release/deployment
 must generate or supply the reviewed artifact and verify its printed SHA-256.
+
+The phase-by-phase implementation evidence, resolved audit findings, artifact
+reproduction details, validation results, and remaining production gates are
+recorded in `docs/FROZEN_MODEL_LIVE_DATA_AUDIT.md`.

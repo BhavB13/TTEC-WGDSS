@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 from functools import lru_cache
 from datetime import datetime
+import math
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +14,12 @@ from app.schemas.live_scada_experiment import (
     ExperimentalForecastPoint,
     FrozenModelMetadata,
 )
-from app.services.demand_forecast_model_service import FEATURE_PROFILE, MODEL_VERSION
+from app.services.demand_forecast_model_service import (
+    FEATURE_COLUMNS,
+    FEATURE_PROFILE,
+    MODEL_VECTOR_FEATURE_NAMES,
+    MODEL_VERSION,
+)
 from app.models.demand_forecast import ForecastTrainingRow
 from app.services.demand_forecast_model_service import (
     _feature_vector,
@@ -54,7 +60,47 @@ class FrozenSnapshotModelService:
                     "training or preprocessing refit was performed."
                 ],
             )
-        artifact = self._load()
+        resolved_path = str(self.artifact_path.resolve())
+        stat = self.artifact_path.stat()
+        artifact_hash = _sha256_cached(
+            resolved_path,
+            stat.st_size,
+            stat.st_mtime_ns,
+        )
+        expected_hash = settings.FROZEN_DEMAND_MODEL_ARTIFACT_SHA256.strip().lower()
+        if expected_hash and artifact_hash.lower() != expected_hash:
+            return FrozenModelMetadata(
+                status="ARTIFACT_HASH_MISMATCH",
+                model_name="Untrusted frozen demand artifact",
+                model_version=None,
+                feature_profile=None,
+                artifact_hash=artifact_hash,
+                artifact_path=self.artifact_path.name,
+                snapshot_used_for_training=False,
+                preprocessing_refit=False,
+                warnings=[
+                    "Frozen artifact SHA-256 does not match the configured release pin; "
+                    "the file was not deserialized."
+                ],
+            )
+
+        try:
+            artifact = self._load()
+        except Exception as exc:
+            return FrozenModelMetadata(
+                status="INVALID_ARTIFACT",
+                model_name="Unreadable frozen demand artifact",
+                model_version=None,
+                feature_profile=None,
+                artifact_hash=artifact_hash,
+                artifact_path=self.artifact_path.name,
+                snapshot_used_for_training=False,
+                preprocessing_refit=False,
+                warnings=[
+                    "Frozen artifact could not be loaded as a valid release: "
+                    f"{type(exc).__name__}"
+                ],
+            )
         training_end = _parse_datetime(artifact.get("training_end_at"))
         warnings: list[str] = []
         status = "READY"
@@ -67,15 +113,17 @@ class FrozenSnapshotModelService:
         if bool(artifact.get("snapshot_used_for_training")):
             status = "LEAKAGE_GUARD_FAILED"
             warnings.append("Artifact metadata says the snapshot entered training")
+        if artifact.get("schema_version") == ARTIFACT_SCHEMA_V2:
+            manifest_warnings = _validate_v2_manifest(artifact)
+            if manifest_warnings and status == "READY":
+                status = "INVALID_ARTIFACT"
+            warnings.extend(manifest_warnings)
         return FrozenModelMetadata(
             status=status,
             model_name=artifact.get("model_name"),
             model_version=artifact.get("model_version"),
             feature_profile=artifact.get("feature_profile"),
-            artifact_hash=_sha256_cached(
-                str(self.artifact_path.resolve()),
-                self.artifact_path.stat().st_mtime_ns,
-            ),
+            artifact_hash=artifact_hash,
             artifact_path=self.artifact_path.name,
             training_start_at=_parse_datetime(artifact.get("training_start_at")),
             training_end_at=training_end,
@@ -195,6 +243,14 @@ class FrozenSnapshotModelService:
                 prediction + float(entry.get("validation_bias_mw", 0.0)),
             )
             sigma = max(0.0, float(entry.get("residual_std_mw", 0.0)))
+            holdout_metrics = entry.get("holdout_metrics")
+            holdout_metrics = (
+                holdout_metrics if isinstance(holdout_metrics, dict) else {}
+            )
+            selection_evidence = entry.get("selection_evidence")
+            selection_evidence = (
+                selection_evidence if isinstance(selection_evidence, dict) else {}
+            )
             forecasts.append(
                 ExperimentalForecastPoint(
                     horizon_hours=horizon,
@@ -207,6 +263,15 @@ class FrozenSnapshotModelService:
                     model_version=metadata.model_version or "unknown",
                     status="MODEL_INFERENCE",
                     input_quality=row.source_quality_status,
+                    validation_mae_mw=_optional_float(holdout_metrics.get("mae")),
+                    validation_rmse_mw=_optional_float(holdout_metrics.get("rmse")),
+                    validation_mape_percent=_optional_float(
+                        holdout_metrics.get("mape")
+                    ),
+                    validation_residual_std_mw=_optional_float(
+                        holdout_metrics.get("residual_std")
+                    ),
+                    selection_evidence=selection_evidence,
                     reasons=[
                         "Frozen October-May estimator and preprocessing",
                         "No fit or preprocessing mutation during inference",
@@ -220,6 +285,7 @@ class FrozenSnapshotModelService:
             raise FileNotFoundError("Frozen model artifact path is not configured")
         return _load_artifact(
             str(self.artifact_path.resolve()),
+            self.artifact_path.stat().st_size,
             self.artifact_path.stat().st_mtime_ns,
         )
 
@@ -248,13 +314,135 @@ def _sha256(path: Path) -> str:
 
 
 @lru_cache(maxsize=8)
-def _sha256_cached(path: str, _mtime_ns: int) -> str:
+def _sha256_cached(path: str, _size: int, _mtime_ns: int) -> str:
     return _sha256(Path(path))
 
 
 @lru_cache(maxsize=4)
-def _load_artifact(path: str, _mtime_ns: int) -> dict[str, Any]:
+def _load_artifact(path: str, _size: int, _mtime_ns: int) -> dict[str, Any]:
     artifact = joblib.load(path)
     if not isinstance(artifact, dict):
         raise ValueError("Frozen model artifact must be a dictionary")
     return artifact
+
+
+def _validate_v2_manifest(artifact: dict[str, Any]) -> list[str]:
+    warnings: list[str] = []
+    if artifact.get("model_version") != MODEL_VERSION:
+        warnings.append("Artifact model version does not match the running inference code")
+    if artifact.get("feature_profile") != FEATURE_PROFILE:
+        warnings.append("Artifact feature profile does not match the running inference code")
+    if tuple(artifact.get("feature_columns") or ()) != FEATURE_COLUMNS:
+        warnings.append("Artifact base feature order does not match the running code")
+    if tuple(artifact.get("feature_names") or ()) != MODEL_VECTOR_FEATURE_NAMES:
+        warnings.append("Artifact model-vector feature order does not match the running code")
+    if artifact.get("feature_vector_length") != len(MODEL_VECTOR_FEATURE_NAMES):
+        warnings.append("Artifact model-vector length is invalid")
+    if not isinstance(artifact.get("training_row_count"), int) or int(
+        artifact.get("training_row_count") or 0
+    ) <= 0:
+        warnings.append("Artifact training-row count is missing or invalid")
+    if not isinstance(artifact.get("training_source_hashes"), list):
+        warnings.append("Artifact training source hashes are missing")
+    if not isinstance(artifact.get("training_source_labels"), list):
+        warnings.append("Artifact training source labels are missing")
+    calendar_configuration = artifact.get("calendar_configuration")
+    expected_calendar = {
+        "extra_holiday_dates": settings.FORECAST_EXTRA_HOLIDAY_DATES,
+    }
+    if calendar_configuration != expected_calendar:
+        warnings.append("Artifact calendar configuration differs from runtime settings")
+
+    horizon_models = artifact.get("horizon_models")
+    if not isinstance(horizon_models, dict):
+        warnings.append("Artifact horizon model manifest is missing")
+        return warnings
+    normalized_horizons: set[int] = set()
+    for key in horizon_models:
+        try:
+            normalized_horizons.add(int(key))
+        except (TypeError, ValueError):
+            warnings.append(f"Artifact contains an invalid horizon key: {key!r}")
+    if normalized_horizons != set(range(1, 7)):
+        warnings.append("Artifact must contain exactly the direct +1h through +6h models")
+
+    for horizon in sorted(normalized_horizons & set(range(1, 7))):
+        entry = horizon_models.get(horizon) or horizon_models.get(str(horizon))
+        if not isinstance(entry, dict):
+            warnings.append(f"Artifact +{horizon}h fitted state is missing")
+            continue
+        estimator = entry.get("estimator")
+        transform = entry.get("transform")
+        candidate = entry.get("candidate")
+        if estimator is None or not callable(getattr(estimator, "predict", None)):
+            warnings.append(f"Artifact +{horizon}h estimator is not prediction-capable")
+        if transform is None:
+            warnings.append(f"Artifact +{horizon}h preprocessing transform is missing")
+        else:
+            fill_values = getattr(transform, "fill_values", {})
+            if tuple(fill_values) != FEATURE_COLUMNS:
+                warnings.append(f"Artifact +{horizon}h fill-value feature order is invalid")
+            if not set(getattr(transform, "lower_bounds", {})).issubset(FEATURE_COLUMNS):
+                warnings.append(f"Artifact +{horizon}h lower clipping bounds are invalid")
+            if not set(getattr(transform, "upper_bounds", {})).issubset(FEATURE_COLUMNS):
+                warnings.append(f"Artifact +{horizon}h upper clipping bounds are invalid")
+            if getattr(transform, "temperature_profile", None) is None:
+                warnings.append(f"Artifact +{horizon}h temperature profile is missing")
+        if candidate is None or not getattr(candidate, "candidate_id", None):
+            warnings.append(f"Artifact +{horizon}h selected candidate is missing")
+        try:
+            sigma = float(entry.get("residual_std_mw"))
+        except (TypeError, ValueError):
+            sigma = float("nan")
+        if not math.isfinite(sigma) or sigma <= 0:
+            warnings.append(f"Artifact +{horizon}h uncertainty calibration is invalid")
+        if not isinstance(entry.get("selection_evidence"), dict):
+            warnings.append(f"Artifact +{horizon}h selection evidence is missing")
+        holdout_metrics = entry.get("holdout_metrics")
+        if not isinstance(holdout_metrics, dict):
+            warnings.append(f"Artifact +{horizon}h holdout evidence is missing")
+        else:
+            for metric_name in ("mae", "rmse", "mape", "residual_std"):
+                try:
+                    metric = float(holdout_metrics.get(metric_name))
+                except (TypeError, ValueError):
+                    metric = float("nan")
+                if not math.isfinite(metric) or metric < 0:
+                    warnings.append(
+                        f"Artifact +{horizon}h holdout {metric_name} is invalid"
+                    )
+        if entry.get("ml_beats_baseline") is not True:
+            warnings.append(
+                f"Artifact +{horizon}h did not pass the chronological baseline gate"
+            )
+        if not isinstance(entry.get("selected_baseline_name"), str):
+            warnings.append(
+                f"Artifact +{horizon}h selected baseline name is missing"
+            )
+        try:
+            baseline_mae = float(entry.get("selected_baseline_mae"))
+            model_mae = float(
+                holdout_metrics.get("mae")
+                if isinstance(holdout_metrics, dict)
+                else float("nan")
+            )
+        except (TypeError, ValueError):
+            baseline_mae = model_mae = float("nan")
+        if (
+            not math.isfinite(baseline_mae)
+            or baseline_mae <= 0
+            or not math.isfinite(model_mae)
+            or model_mae >= baseline_mae
+        ):
+            warnings.append(
+                f"Artifact +{horizon}h baseline comparison evidence is invalid"
+            )
+    return warnings
+
+
+def _optional_float(value: object) -> float | None:
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if math.isfinite(parsed) else None

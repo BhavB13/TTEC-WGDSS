@@ -79,6 +79,9 @@ class Settings(BaseSettings):
     LIVE_SCADA_SESSION_ROOT: str = "var/live_scada_sessions"
     LIVE_SCADA_MODEL_ARTIFACT_PATH: str = ""
     FROZEN_DEMAND_MODEL_ARTIFACT_PATH: str = "var/models/wgdss-demand-v5.joblib"
+    # Optional release pin. When set, hash verification happens before joblib
+    # deserialization and a mismatch fails closed.
+    FROZEN_DEMAND_MODEL_ARTIFACT_SHA256: str = ""
     SCADA_BATCH_INPUT_DIR: str = "var/scada_batch/inbox"
     SCADA_BATCH_STATE_PATH: str = "var/scada_batch/state.json"
     SCADA_BATCH_FILE_STABLE_SECONDS: int = 60

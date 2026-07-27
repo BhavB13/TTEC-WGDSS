@@ -216,12 +216,10 @@ class DemoReplayService:
                 active_observation,
                 forecast_scada_overlay,
             )
-            archived_weather_active = _has_multi_source_forecast(weather_forecast)
-            active_replay_forecasts = (
-                generated_replay_forecasts
-                if archived_weather_active
-                else replay_forecasts
-            )
+            # A released cohort already captures the cutoff-safe weather inputs
+            # used at issuance. UI weather refreshes must not replace or
+            # recompute that forecast with a different source response.
+            active_replay_forecasts = replay_forecasts
             replay = self._dashboard_bundle(
                 session,
                 state,
@@ -236,14 +234,38 @@ class DemoReplayService:
                 replay,
                 active_replay_forecasts,
             )
-            demand_forecast = self._replay_demand_forecast_bundle(
-                active_observation,
-                active_replay_forecasts,
-                replay,
+            frozen_replay_unavailable = (
+                isinstance(active_observation, _ScadaReplayObservation)
+                and not active_replay_forecasts
             )
-            model_status = self._replay_model_status(
-                active_replay_forecasts,
-                replay,
+            demand_forecast = (
+                None
+                if frozen_replay_unavailable
+                else self._replay_demand_forecast_bundle(
+                    active_observation,
+                    active_replay_forecasts,
+                    replay,
+                )
+            )
+            model_status = (
+                ModelStatusResponse(
+                    mode="UNAVAILABLE",
+                    active_model=None,
+                    model_version=None,
+                    trained_through=active_observation.timestamp,
+                    generated_at=datetime.now(timezone.utc),
+                    validation_status="FROZEN_ARTIFACT_REQUIRED",
+                    fallback_reason=(
+                        "The full-day statistical curve remains available for "
+                        "display, but direct +1h through +6h operational inference "
+                        "requires the released October-May artifact."
+                    ),
+                )
+                if frozen_replay_unavailable
+                else self._replay_model_status(
+                    active_replay_forecasts,
+                    replay,
+                )
             )
             scada_status = self._replay_scada_status(session, active_observation)
             session.commit()
@@ -265,6 +287,40 @@ class DemoReplayService:
         replay: ReplayDashboardResponse,
         replay_forecasts: list[ScadaReplayForecastResult],
     ) -> dict[str, object]:
+        if (
+            isinstance(observation, _ScadaReplayObservation)
+            and not replay_forecasts
+        ):
+            unavailable = self.risk_engine.evaluate(
+                OperatingRiskInput(
+                    forecast_demand_mw=observation.demand_mw,
+                    forecast_uncertainty_mw=None,
+                    current_demand_mw=observation.demand_mw,
+                    online_capacity_mw=observation.online_capacity_mw,
+                    available_capacity_mw=observation.available_capacity_mw,
+                    spinning_reserve_mw=observation.spinning_reserve_mw,
+                    historical_validation_mae_mw=None,
+                    historical_validation_rmse_mw=None,
+                    forecast_profile=(),
+                    available_capacity_is_verified=False,
+                    data_quality_status="UNAVAILABLE",
+                    data_quality_warnings=(
+                        "Released frozen direct-horizon artifact is unavailable",
+                    ),
+                )
+            )
+            return {
+                "engine_version": unavailable.engine_version,
+                "policy_status": unavailable.policy_status,
+                "probability_score": unavailable.probability_score,
+                "risk_level": unavailable.risk_level,
+                "forecast_demand_30m": observation.demand_mw,
+                "forecast_demand_60m": observation.demand_mw,
+                "recommendation": unavailable.recommendation,
+                "factors": unavailable.reasons,
+                "reason": "; ".join(unavailable.reasons),
+                **risk_result_details(unavailable),
+            }
         future = [
             point
             for point in replay.full_day_load_forecast
@@ -469,11 +525,14 @@ class DemoReplayService:
                 row.horizon_hours in {1, 2, 3, 4, 5, 6}
                 and row.feature_timestamp == source_cursor
                 and row.forecast_timestamp == expected_target
+                and row.quality_status == "FROZEN_MODEL_INFERENCE"
+                and row.training_end_at is not None
+                and row.training_end_at.replace(tzinfo=None)
+                <= datetime.fromisoformat(settings.MODEL_TRAINING_END_DATE)
+                .replace(hour=23, minute=59, second=59)
             ):
                 valid.append(row)
-        # New refreshes contain every direct 1-6h horizon. Older replay stores
-        # may contain only 1h, 2h, and 6h; keep those usable during migration.
-        return valid if 1 in {row.horizon_hours for row in valid} else []
+        return valid if {row.horizon_hours for row in valid} == set(range(1, 7)) else []
 
     def _frozen_replay_forecasts(
         self,
@@ -491,6 +550,8 @@ class DemoReplayService:
                 data_mode="HISTORICAL_REPLAY",
                 include_training_rows=False,
             )
+            if features.diagnostics.status not in {"READY", "READY_WITH_WARNINGS"}:
+                return []
             artifact_path = settings.FROZEN_DEMAND_MODEL_ARTIFACT_PATH.strip()
             metadata, forecasts = FrozenSnapshotModelService(
                 artifact_path or None
@@ -498,7 +559,10 @@ class DemoReplayService:
         except Exception:
             logger.exception("Frozen replay inference unavailable at %s", source_cursor)
             return []
-        if metadata.status != "READY":
+        if (
+            metadata.status != "READY"
+            or {item.horizon_hours for item in forecasts} != set(range(1, 7))
+        ):
             return []
         generated_at = datetime.now(timezone.utc)
         return [
@@ -514,11 +578,17 @@ class DemoReplayService:
                 baseline_name="release-gated",
                 baseline_forecast_mw=item.forecast_demand_mw,
                 quality_status="FROZEN_MODEL_INFERENCE",
-                mae=0.0,
-                rmse=0.0,
-                mape=0.0,
-                residual_std=item.uncertainty_mw,
-                baseline_mae=0.0,
+                mae=item.validation_mae_mw or item.uncertainty_mw,
+                rmse=item.validation_rmse_mw or item.uncertainty_mw,
+                mape=item.validation_mape_percent or 0.0,
+                residual_std=(
+                    item.validation_residual_std_mw
+                    or item.uncertainty_mw
+                ),
+                baseline_mae=_frozen_baseline_mae(
+                    item.selection_evidence,
+                    item.validation_mae_mw or item.uncertainty_mw,
+                ),
                 ml_beats_baseline=True,
                 feature_profile=metadata.feature_profile or "unknown",
                 validation_status="RELEASED",
@@ -533,7 +603,30 @@ class DemoReplayService:
                         "artifact_hash": metadata.artifact_hash,
                         "feature_fingerprint": features.diagnostics.feature_fingerprint,
                         "data_mode": "HISTORICAL_REPLAY",
-                    }
+                        "source_provider": features.diagnostics.source_provider,
+                        "source_available_at": (
+                            features.diagnostics.latest_feature_available_at.isoformat()
+                            if features.diagnostics.latest_feature_available_at
+                            else None
+                        ),
+                        "weather_source": features.inference_rows[
+                            item.horizon_hours
+                        ].forecast_weather_source,
+                        "weather_issued_at": (
+                            features.inference_rows[
+                                item.horizon_hours
+                            ].forecast_weather_issued_at.isoformat()
+                            if features.inference_rows[
+                                item.horizon_hours
+                            ].forecast_weather_issued_at
+                            else None
+                        ),
+                        "source_quality_status": features.inference_rows[
+                            item.horizon_hours
+                        ].source_quality_status,
+                        "selection_evidence": item.selection_evidence,
+                    },
+                    sort_keys=True,
                 ),
                 confidence_lower_mw=item.lower_bound_mw,
                 confidence_upper_mw=item.upper_bound_mw,
@@ -1814,10 +1907,6 @@ def _run_coroutine(coroutine):
     return result[0]
 
 
-def _has_multi_source_forecast(forecast: list[dict[str, object]]) -> bool:
-    return any(int(item.get("source_count", 1) or 1) > 1 for item in forecast)
-
-
 def _trinidad_datetime(value: datetime) -> datetime:
     if value.tzinfo is None:
         return value.replace(tzinfo=TRINIDAD_TZ)
@@ -1918,6 +2007,33 @@ def _replay_forecast_confidence(row: ScadaReplayForecastResult) -> float:
     if "DEGRADED" in row.quality_status:
         confidence -= 0.15
     return max(0.45, min(0.95, confidence))
+
+
+def _frozen_baseline_mae(
+    evidence: dict[str, object],
+    fallback: float,
+) -> float:
+    active = next(
+        (
+            float(item["mae"])
+            for name, item in evidence.items()
+            if name.startswith("baseline_")
+            and isinstance(item, dict)
+            and item.get("active_baseline") is True
+            and isinstance(item.get("mae"), (int, float))
+        ),
+        None,
+    )
+    if active is not None:
+        return active
+    values = [
+        float(item["mae"])
+        for name, item in evidence.items()
+        if name.startswith("baseline_")
+        and isinstance(item, dict)
+        and isinstance(item.get("mae"), (int, float))
+    ]
+    return min(values) if values else fallback
 
 
 def _replay_forecast_model_label(

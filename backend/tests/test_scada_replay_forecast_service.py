@@ -1,56 +1,29 @@
 from datetime import datetime, timedelta
 from types import SimpleNamespace
-from zoneinfo import ZoneInfo
 
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
 from app.models.base import Base
 from app.models.demand_forecast import ScadaReplayForecastResult
-from app.models.scada import ScadaGridSnapshot
-from app.services.demand_forecast_model_service import (
-    ForecastMetrics,
-    HorizonModelResult,
+from app.schemas.live_scada_experiment import (
+    ExperimentalForecastPoint,
+    FrozenModelMetadata,
 )
 from app.services.scada_replay_forecast_service import ScadaReplayForecastService
 
 
-def test_replay_forecast_refresh_persists_exact_cursor_horizons_and_audit_metadata(
+def test_replay_refresh_persists_complete_frozen_issue_and_audit_metadata(
     monkeypatch,
     tmp_path,
 ):
-    monkeypatch.setattr(
-        "app.services.scada_replay_forecast_service.settings.FROZEN_DEMAND_MODEL_ARTIFACT_PATH",
-        "",
-    )
     engine = create_engine(f"sqlite:///{tmp_path / 'replay-forecast.db'}")
     Base.metadata.create_all(engine)
     session_factory = sessionmaker(bind=engine, expire_on_commit=False)
-    start = datetime(2032, 6, 1)
-    with session_factory() as session:
-        for hour in range(15 * 24):
-            timestamp = start + timedelta(hours=hour)
-            session.add(
-                ScadaGridSnapshot(
-                    timestamp=timestamp,
-                    available_at=timestamp + timedelta(hours=1),
-                    current_demand_mw=1000 + hour % 24,
-                    temperature_c=29,
-                    spinning_reserve_mw=120,
-                    available_capacity_mw=1450,
-                    online_capacity_mw=1320,
-                    reserve_margin_mw=450,
-                    reserve_margin_percent=45,
-                    online_spare_mw=320,
-                    quality_status="USABLE_WITH_WARNING",
-                    missing_fields="",
-                    source="arbitrary-future-export.csv",
-                )
-            )
-        session.commit()
-
-    expected_cursor = datetime(2032, 6, 15, 10)
+    source_cursor = datetime(2026, 6, 15, 10)
+    source_available_at = datetime(2026, 6, 15, 9, 47)
     captured: dict[str, object] = {}
+    metadata = _metadata()
 
     class FakeDatasetService:
         def __init__(self, session_factory):
@@ -58,61 +31,89 @@ def test_replay_forecast_refresh_persists_exact_cursor_horizons_and_audit_metada
 
         def build(
             self,
-            source_cursor,
+            requested_cursor,
             *,
             source_provider,
             data_mode,
             include_training_rows,
         ):
-            captured["source_cursor"] = source_cursor
+            captured["source_cursor"] = requested_cursor
             captured["source_provider"] = source_provider
             captured["data_mode"] = data_mode
+            captured["include_training_rows"] = include_training_rows
             return SimpleNamespace(
-                training_rows=[SimpleNamespace()] * 150,
-                inference_rows={1: SimpleNamespace(feature_timestamp=source_cursor),
-                                2: SimpleNamespace(feature_timestamp=source_cursor),
-                                6: SimpleNamespace(feature_timestamp=source_cursor)},
-                diagnostics=SimpleNamespace(source_snapshot_count=346),
+                training_rows=[],
+                inference_rows={
+                    horizon: SimpleNamespace(
+                        feature_timestamp=requested_cursor,
+                        forecast_weather_source="Open-Meteo archived forecast",
+                        forecast_weather_issued_at=source_available_at,
+                        source_quality_status="GOOD",
+                    )
+                    for horizon in range(1, 7)
+                },
+                diagnostics=SimpleNamespace(
+                    status="READY",
+                    warnings=(),
+                    source_snapshot_count=346,
+                    training_row_count=1200,
+                    feature_fingerprint="feature-fingerprint",
+                    data_mode=data_mode,
+                    source_provider=source_provider,
+                    latest_feature_available_at=source_available_at,
+                ),
             )
 
-    class FakeModelService:
-        def __init__(self, session_factory):
-            captured["model_factory"] = session_factory
+    class FakeFrozenService:
+        def __init__(self, artifact_path):
+            captured["artifact_path"] = artifact_path
 
-        def evaluate_rows(self, rows, inference_rows):
-            captured["row_count"] = len(rows)
-            return [
-                _result(expected_cursor, horizon)
-                for horizon in (1, 2, 6)
+        def metadata(self):
+            return metadata
+
+        def predict_rows(self, inference_rows):
+            captured["inference_horizons"] = sorted(inference_rows)
+            return metadata, [
+                _forecast(source_cursor, horizon) for horizon in range(1, 7)
             ]
 
+    monkeypatch.setattr(
+        "app.services.scada_replay_forecast_service.settings."
+        "FROZEN_DEMAND_MODEL_ARTIFACT_PATH",
+        "released-model.joblib",
+    )
     monkeypatch.setattr(
         "app.services.scada_replay_forecast_service.AsOfForecastFeatureService",
         FakeDatasetService,
     )
     monkeypatch.setattr(
-        "app.services.scada_replay_forecast_service.DemandForecastModelService",
-        FakeModelService,
-    )
-    service = ScadaReplayForecastService(
-        session_factory=session_factory,
-        clock=lambda: datetime(
-            2026,
-            7,
-            15,
-            10,
-            42,
-            tzinfo=ZoneInfo("America/Port_of_Spain"),
-        ),
+        "app.services.scada_replay_forecast_service.FrozenSnapshotModelService",
+        FakeFrozenService,
     )
 
-    refreshed = service.refresh_for_current_clock()
+    refreshed = ScadaReplayForecastService(
+        session_factory=session_factory
+    ).refresh(
+        source_cursor,
+        source_provider="BATCH_EXPORT",
+        data_mode="BATCH_SCADA_EXPORT",
+    )
 
-    assert refreshed.source_cursor_at == expected_cursor
-    assert refreshed.rows_stored == 3
+    assert refreshed.status == "READY"
+    assert refreshed.source_cursor_at == source_cursor
+    assert refreshed.rows_stored == 6
     assert refreshed.source_snapshots == 346
-    assert refreshed.training_rows == 150
-    assert captured["source_cursor"] == expected_cursor
+    assert refreshed.training_rows == 1200
+    assert captured == {
+        "artifact_path": "released-model.joblib",
+        "session_factory": session_factory,
+        "source_cursor": source_cursor,
+        "source_provider": "BATCH_EXPORT",
+        "data_mode": "BATCH_SCADA_EXPORT",
+        "include_training_rows": False,
+        "inference_horizons": [1, 2, 3, 4, 5, 6],
+    }
+
     with session_factory() as session:
         rows = list(
             session.scalars(
@@ -121,40 +122,101 @@ def test_replay_forecast_refresh_persists_exact_cursor_horizons_and_audit_metada
                 )
             )
         )
-    assert [row.horizon_hours for row in rows] == [1, 2, 6]
-    assert all(row.feature_timestamp == expected_cursor for row in rows)
+    assert [row.horizon_hours for row in rows] == [1, 2, 3, 4, 5, 6]
+    assert all(row.feature_timestamp == source_cursor for row in rows)
     assert all(
         row.forecast_timestamp
-        == expected_cursor + timedelta(hours=row.horizon_hours)
+        == source_cursor + timedelta(hours=row.horizon_hours)
         for row in rows
     )
-    assert rows[0].baseline_mae == 20
-    assert rows[0].feature_profile == "demand_weather_grid_state_v5"
-    assert rows[0].candidate_metrics.startswith('{"active"')
-    assert [row.horizon_hours for row in service.forecasts_for_source_cursor(expected_cursor)] == [1, 2, 6]
-    assert service.forecasts_for_source_cursor(expected_cursor + timedelta(hours=1)) == []
+    assert rows[0].mae == 8.0
+    assert rows[0].rmse == 10.0
+    assert rows[0].mape == 0.8
+    assert rows[0].residual_std == 9.0
+    assert rows[0].baseline_mae == 12.0
+    assert rows[0].quality_status == "FROZEN_MODEL_INFERENCE"
+    assert '"artifact_hash": "abc123"' in rows[0].candidate_metrics
+    assert '"data_mode": "BATCH_SCADA_EXPORT"' in rows[0].candidate_metrics
+    assert '"feature_fingerprint": "feature-fingerprint"' in rows[0].candidate_metrics
+    assert '"source_available_at": "2026-06-15T09:47:00"' in rows[0].candidate_metrics
 
 
-def _result(cursor: datetime, horizon: int) -> HorizonModelResult:
-    metrics = ForecastMetrics(mae=10.0, rmse=14.0, mape=1.0, residual_std=12.0)
-    return HorizonModelResult(
+def test_replay_refresh_fails_closed_without_frozen_artifact(
+    monkeypatch,
+    tmp_path,
+):
+    engine = create_engine(f"sqlite:///{tmp_path / 'missing-artifact.db'}")
+    Base.metadata.create_all(engine)
+    session_factory = sessionmaker(bind=engine, expire_on_commit=False)
+
+    class FeatureBuilderMustNotRun:
+        def __init__(self, *_args, **_kwargs):
+            raise AssertionError("feature construction must not run without an artifact")
+
+    monkeypatch.setattr(
+        "app.services.scada_replay_forecast_service.settings."
+        "FROZEN_DEMAND_MODEL_ARTIFACT_PATH",
+        "",
+    )
+    monkeypatch.setattr(
+        "app.services.scada_replay_forecast_service.settings."
+        "LIVE_SCADA_MODEL_ARTIFACT_PATH",
+        "",
+    )
+    monkeypatch.setattr(
+        "app.services.scada_replay_forecast_service.AsOfForecastFeatureService",
+        FeatureBuilderMustNotRun,
+    )
+
+    result = ScadaReplayForecastService(
+        session_factory=session_factory
+    ).refresh(datetime(2026, 6, 15, 10))
+
+    assert result.status == "UNAVAILABLE"
+    assert result.rows_stored == 0
+    assert any("Frozen model unavailable" in warning for warning in result.warnings)
+    with session_factory() as session:
+        assert list(session.scalars(select(ScadaReplayForecastResult))) == []
+
+
+def _metadata() -> FrozenModelMetadata:
+    return FrozenModelMetadata(
+        status="READY",
+        model_name="Frozen test ensemble",
+        model_version="demand-forecast-v5.0",
+        feature_profile="demand_weather_grid_state_v5",
+        artifact_hash="abc123",
+        artifact_path="released-model.joblib",
+        training_start_at=datetime(2025, 10, 1),
+        training_end_at=datetime(2026, 5, 31, 23),
+        training_row_count=1200,
+        snapshot_used_for_training=False,
+        preprocessing_refit=False,
+    )
+
+
+def _forecast(
+    source_cursor: datetime,
+    horizon: int,
+) -> ExperimentalForecastPoint:
+    return ExperimentalForecastPoint(
         horizon_hours=horizon,
-        mode="ML_ACTIVE_DEGRADED",
-        active_model="HistGradientBoostingRegressor",
-        best_baseline="persistence",
-        forecast_timestamp=cursor + timedelta(hours=horizon),
-        forecast_demand_mw=1100 + horizon,
-        forecast_uncertainty_mw=20 + horizon,
-        baseline_forecast_mw=1080 + horizon,
-        metrics=metrics,
-        ml_metrics=metrics,
-        ml_beats_baseline=True,
-        train_rows=120,
-        test_rows=30,
-        validation_status="PROTOTYPE",
-        training_span_hours=335,
-        candidate_metrics={
-            "active": {"model": "HistGradientBoostingRegressor", "mae": 10.0},
-            "baseline": {"model": "persistence", "mae": 20.0},
+        forecast_timestamp=source_cursor + timedelta(hours=horizon),
+        forecast_demand_mw=1100.0 + horizon,
+        uncertainty_mw=20.0 + horizon,
+        lower_bound_mw=1060.0 + horizon,
+        upper_bound_mw=1140.0 + horizon,
+        model_name="Frozen test ensemble",
+        model_version="demand-forecast-v5.0",
+        status="MODEL_INFERENCE",
+        input_quality="GOOD",
+        validation_mae_mw=8.0,
+        validation_rmse_mw=10.0,
+        validation_mape_percent=0.8,
+        validation_residual_std_mw=9.0,
+        selection_evidence={
+            "active": {"model": "Frozen test ensemble", "mae": 8.0},
+            "baseline_persistence": {"model": "persistence", "mae": 12.0},
         },
+        reasons=["Frozen artifact"],
     )

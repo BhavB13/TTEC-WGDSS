@@ -130,6 +130,71 @@ FEATURE_DEFAULTS = {
     "online_capacity_rate_1h_mw": 0.0,
 }
 
+# This ordered schema is part of the frozen-model contract. Keep it in lockstep
+# with `_feature_vector`; a released artifact is rejected if its vector schema
+# differs from the running code.
+ENGINEERED_FEATURE_NAMES = (
+    "target_hour_sin",
+    "target_hour_cos",
+    "target_day_sin",
+    "target_day_cos",
+    "target_is_weekend",
+    "cooling_degree_c",
+    "heating_degree_c",
+    "forecast_cooling_degree_c",
+    "forecast_heating_degree_c",
+    "target_normal_temperature_c",
+    "temperature_vs_normal_c",
+    "forecast_temperature_vs_normal_c",
+    "cooling_humidity_interaction",
+    "forecast_cooling_humidity_interaction",
+    "cooling_demand_interaction",
+    "forecast_cooling_demand_interaction",
+    "temperature_rate_positive_c",
+    "temperature_rate_negative_c",
+    "temperature_demand_rate_interaction",
+    "forecast_temperature_delta_c",
+    "forecast_humidity_delta_percent",
+    "forecast_wind_delta_kmh",
+    "pressure_delta_hpa",
+    "forecast_rain_probability_ratio",
+    "log_rainfall",
+    "log_forecast_rainfall",
+    "demand_vs_target_same_hour_mw",
+    "demand_vs_rolling_24h_mw",
+    "spin_to_demand_ratio",
+    "available_to_demand_ratio",
+    "online_to_demand_ratio",
+    "online_spare_to_demand_ratio",
+    "source_quality_good",
+    "clipped_input_count",
+    "missing_input_ratio",
+)
+CALENDAR_FEATURE_NAMES = (
+    "target_month_sin",
+    "target_month_cos",
+    "target_day_of_year_sin",
+    "target_day_of_year_cos",
+    "target_is_weekday",
+    "target_is_calendar_weekend",
+    "target_is_holiday",
+    "target_is_dry_season",
+    "target_is_wet_season",
+)
+DAY_TYPE_HOUR_FEATURE_NAMES = (
+    "weekend_target_hour_sin",
+    "weekend_target_hour_cos",
+    "holiday_target_hour_sin",
+    "holiday_target_hour_cos",
+)
+MODEL_VECTOR_FEATURE_NAMES = (
+    *FEATURE_COLUMNS,
+    *ENGINEERED_FEATURE_NAMES,
+    *CALENDAR_FEATURE_NAMES,
+    *DAY_TYPE_HOUR_FEATURE_NAMES,
+    *(f"{column}_missing" for column in FEATURE_COLUMNS),
+)
+
 
 @dataclass(frozen=True)
 class ForecastMetrics:

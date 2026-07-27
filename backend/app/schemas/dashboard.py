@@ -29,7 +29,10 @@ class InferenceProvenanceResponse(BaseModel):
     source_provider: str
     source_observation_time: datetime | None = None
     source_available_at: datetime | None = None
+    latest_complete_timestamp: datetime | None = None
     forecast_issue_time: datetime | None = None
+    source_age_seconds: int | None = None
+    is_stale: bool = False
     model_version: str | None = None
     artifact_hash: str | None = None
     training_cutoff: datetime | None = None
