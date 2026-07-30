@@ -5,9 +5,11 @@ interface ReplayControlBarProps {
   sourceTimestamp?: string | null;
   busy?: boolean;
   onControl: (input: {
-    action: "play" | "pause" | "reset" | "step" | "configure";
+    action: "play" | "pause" | "reset" | "step" | "configure" | "seek";
     step_minutes?: number;
     speed_multiplier?: number;
+    target_date?: string;
+    target_hour?: number;
   }) => Promise<void>;
 }
 

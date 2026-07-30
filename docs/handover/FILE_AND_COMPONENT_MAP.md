@@ -1,5 +1,10 @@
 # File and Component Map
 
+> **Superseded in part.** This document describes `frontend/src/context/DashboardTimeContext.tsx`, which was removed on 2026-07-29. See
+> `docs/TechnicalComponentInventory.md` for the current description and
+> `docs/CodeReviewFindingsAndFixes.md` for the reason.
+> Retained as a historical reference.
+
 ## Entry Points
 
 | Function | Files |

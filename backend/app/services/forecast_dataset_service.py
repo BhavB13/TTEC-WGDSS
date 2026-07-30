@@ -118,29 +118,9 @@ class ForecastDatasetService:
         horizons_hours: tuple[int, ...] = FORECAST_HORIZONS_HOURS,
         as_of: datetime | None = None,
     ) -> dict[int, ForecastTrainingRow]:
-        if self.session_factory is SessionLocal:
-            initialize_database()
-
-        with self.session_factory() as session:
-            snapshots = list(
-                session.scalars(
-                    select(ScadaGridSnapshot).order_by(ScadaGridSnapshot.timestamp)
-                )
-            )
-            weather_by_hour = {
-                _hour_key(row.timestamp): row
-                for row in session.scalars(
-                    select(Weather).order_by(Weather.timestamp, Weather.created_at)
-                )
-            }
-            forecasts_by_hour: dict[datetime, list[Forecast]] = defaultdict(list)
-            for row in session.scalars(
-                select(Forecast).order_by(
-                    Forecast.forecast_timestamp,
-                    Forecast.created_at,
-                )
-            ):
-                forecasts_by_hour[_hour_key(row.forecast_timestamp)].append(row)
+        snapshots, weather_by_hour, forecasts_by_hour = (
+            self._load_inference_collections()
+        )
 
         if as_of is not None:
             available_at = _local_naive(as_of)
@@ -157,6 +137,95 @@ class ForecastDatasetService:
             horizons_hours=horizons_hours,
             available_at=available_at,
         )
+
+    def build_inference_rows_for_cutoffs(
+        self,
+        as_of_values: list[datetime],
+        horizons_hours: tuple[int, ...] = FORECAST_HORIZONS_HOURS,
+    ) -> dict[datetime, dict[int, ForecastTrainingRow]]:
+        """Build several as-of inference boundaries from one immutable read."""
+
+        cutoffs = sorted({_local_naive(value) for value in as_of_values})
+        if not cutoffs:
+            return {}
+        if not horizons_hours:
+            return {cutoff: {} for cutoff in cutoffs}
+        snapshots, weather_by_hour, forecasts_by_hour = (
+            self._load_inference_collections(
+                earliest_cutoff=cutoffs[0],
+                latest_cutoff=cutoffs[-1],
+                horizons_hours=horizons_hours,
+            )
+        )
+        return {
+            cutoff: self._inference_rows_from_collections(
+                snapshots=snapshots,
+                weather_by_hour=weather_by_hour,
+                forecasts_by_hour=forecasts_by_hour,
+                horizons_hours=horizons_hours,
+                available_at=cutoff,
+            )
+            for cutoff in cutoffs
+        }
+
+    def _load_inference_collections(
+        self,
+        *,
+        earliest_cutoff: datetime | None = None,
+        latest_cutoff: datetime | None = None,
+        horizons_hours: tuple[int, ...] = FORECAST_HORIZONS_HOURS,
+    ) -> tuple[
+        list[ScadaGridSnapshot],
+        dict[datetime, Weather],
+        dict[datetime, list[Forecast]],
+    ]:
+        if self.session_factory is SessionLocal:
+            initialize_database()
+
+        with self.session_factory() as session:
+            snapshot_query = select(ScadaGridSnapshot)
+            weather_query = select(Weather)
+            forecast_query = select(Forecast)
+            if earliest_cutoff is not None and latest_cutoff is not None:
+                # Inference features use at most a 168-hour grid lag and the
+                # most recent 21 same-hour weather observations. Restrict this
+                # immutable batch read without changing feature semantics.
+                snapshot_query = snapshot_query.where(
+                    ScadaGridSnapshot.timestamp
+                    >= earliest_cutoff - timedelta(days=8),
+                    ScadaGridSnapshot.timestamp <= latest_cutoff,
+                )
+                weather_query = weather_query.where(
+                    Weather.timestamp >= earliest_cutoff - timedelta(days=22),
+                    Weather.timestamp <= latest_cutoff,
+                )
+                forecast_query = forecast_query.where(
+                    Forecast.forecast_timestamp
+                    >= earliest_cutoff + timedelta(hours=min(horizons_hours)),
+                    Forecast.forecast_timestamp
+                    <= latest_cutoff + timedelta(hours=max(horizons_hours)),
+                    Forecast.created_at <= latest_cutoff,
+                )
+            snapshots = list(
+                session.scalars(
+                    snapshot_query.order_by(ScadaGridSnapshot.timestamp)
+                )
+            )
+            weather_by_hour = {
+                _hour_key(row.timestamp): row
+                for row in session.scalars(
+                    weather_query.order_by(Weather.timestamp, Weather.created_at)
+                )
+            }
+            forecasts_by_hour: dict[datetime, list[Forecast]] = defaultdict(list)
+            for row in session.scalars(
+                forecast_query.order_by(
+                    Forecast.forecast_timestamp,
+                    Forecast.created_at,
+                )
+            ):
+                forecasts_by_hour[_hour_key(row.forecast_timestamp)].append(row)
+        return snapshots, weather_by_hour, forecasts_by_hour
 
     def build_evaluation_dataset(
         self,
@@ -243,7 +312,10 @@ class ForecastDatasetService:
             or _demand_snapshot_quality(latest_snapshot) == "UNUSABLE"
         ):
             return {}
-        snapshot_by_hour = _snapshots_by_observation_hour(snapshots)
+        # Build the feature lookup from the availability-filtered snapshots, not
+        # the full set. Keying on observation hour alone would admit a bucket
+        # whose `available_at` is later than this cutoff.
+        snapshot_by_hour = _snapshots_by_observation_hour(available)
         observation_timestamp = _snapshot_bucket_start(latest_snapshot)
         weather = weather_by_hour.get(feature_timestamp)
         rows: dict[int, ForecastTrainingRow] = {}
@@ -282,7 +354,44 @@ class ForecastDatasetService:
         rows: list[ForecastTrainingRow] = []
         skipped = 0
 
+        # Feature-side lags, rolling windows, and rates must only read
+        # snapshots that had actually arrived by each row's feature timestamp.
+        # A snapshot's `available_at` can fall after a later observation hour
+        # whenever one contributing field was delayed or backfilled, so keying
+        # purely on observation hour would let a not-yet-known value into the
+        # feature vector. Snapshots are admitted into `gated_by_hour` in
+        # availability order as the issue clock advances, which keeps this
+        # O(n log n) rather than rebuilding the map per row.
+        #
+        # Bucket keys are hour-floored, so although `ScadaGridSnapshot.timestamp`
+        # is unique the schema still permits two rows inside one hour. Admission
+        # order is availability, but the per-bucket winner is chosen by greatest
+        # observation timestamp. That reproduces the last-wins result of
+        # `_snapshots_by_observation_hour`, whose input is ordered by timestamp,
+        # so the gated map cannot diverge from a filter-then-rebuild.
+        #
+        # `snapshot_by_hour` stays ungated for the target lookup below, which
+        # is validated separately and deliberately requires a target that was
+        # *not* yet available at feature time.
+        by_availability = sorted(snapshots, key=_snapshot_available_at)
+        admitted = 0
+        gated_by_hour: dict[datetime, ScadaGridSnapshot] = {}
+
         for feature_timestamp, snapshot in sorted(snapshots_by_issue.items()):
+            while (
+                admitted < len(by_availability)
+                and _snapshot_available_at(by_availability[admitted])
+                <= feature_timestamp
+            ):
+                candidate = by_availability[admitted]
+                bucket = _snapshot_bucket_start(candidate)
+                existing = gated_by_hour.get(bucket)
+                if existing is None or _local_naive(
+                    candidate.timestamp
+                ) >= _local_naive(existing.timestamp):
+                    gated_by_hour[bucket] = candidate
+                admitted += 1
+
             if snapshot.current_demand_mw is None:
                 skipped += len(horizons_hours)
                 continue
@@ -317,7 +426,7 @@ class ForecastDatasetService:
                         target_snapshot=target_snapshot,
                         target_timestamp=target_timestamp,
                         horizon_hours=horizon_hours,
-                        snapshot_by_hour=snapshot_by_hour,
+                        snapshot_by_hour=gated_by_hour,
                         observation_timestamp=observation_timestamp,
                         weather=weather,
                         forecast=forecast,

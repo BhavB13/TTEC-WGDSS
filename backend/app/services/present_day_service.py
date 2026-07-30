@@ -13,6 +13,9 @@ from app.schemas.dashboard_time import (
     DaySeriesPointResponse,
 )
 from app.services.data_period_policy import DataPeriodPolicy
+from app.services.scada_replay_availability_service import (
+    ScadaReplayAvailabilityService,
+)
 
 
 class PresentDayService:
@@ -21,6 +24,7 @@ class PresentDayService:
     def __init__(self, session_factory=SessionLocal) -> None:
         self.session_factory = session_factory
         self.policy = DataPeriodPolicy.from_settings()
+        self.availability_service = ScadaReplayAvailabilityService(self.policy)
 
     def context(
         self,
@@ -31,9 +35,7 @@ class PresentDayService:
     ) -> DashboardTimeContextResponse:
         present_at = present_at.replace(tzinfo=None)
         active_date = present_at.date()
-        available_dates = [
-            item for item in self._available_dates() if item <= active_date
-        ]
+        available_dates = self._available_dates()
         selected = selected_date or active_date
         if selected_date is not None and selected not in available_dates:
             if not available_dates:
@@ -44,8 +46,10 @@ class PresentDayService:
             raise HTTPException(
                 status_code=422,
                 detail=(
-                    f"selected_date must be an available June date between "
-                    f"{available_dates[0]} and {available_dates[-1]}"
+                    "selected_date must be a testable June SCADA date between "
+                    f"{available_dates[0]} and {available_dates[-1]}; dates "
+                    "outside this window lack quality-accepted demand, "
+                    "temperature, spin, TA, or TRA evidence"
                 ),
             )
 
@@ -100,7 +104,14 @@ class PresentDayService:
             record_count=len(rows) if rows else 1 if external_active_source else 0,
             is_complete=not incomplete,
             notice=(
-                "Active June SCADA export replay; read-only simulated-present data."
+                (
+                    "Active June SCADA export replay; read-only simulated-present "
+                    f"data. Testable five-tag window: {available_dates[0]} through "
+                    f"{available_dates[-1]}."
+                    if available_dates
+                    else "Active replay source is external to the local June "
+                    "five-tag archive."
+                )
                 if is_active_day
                 else (
                     "Previous June day replay is incomplete; "
@@ -114,17 +125,9 @@ class PresentDayService:
 
     def _available_dates(self) -> list[date]:
         with self.session_factory() as session:
-            timestamps = session.scalars(
-                select(ScadaGridSnapshot.timestamp)
-                .where(
-                    ScadaGridSnapshot.timestamp
-                    >= self.policy.replay_archive_start_at,
-                    ScadaGridSnapshot.timestamp
-                    < self.policy.replay_archive_end_exclusive,
-                )
-                .order_by(ScadaGridSnapshot.timestamp)
+            return list(
+                self.availability_service.summarize(session).complete_dates
             )
-            return sorted({value.date() for value in timestamps})
 
     def weather_at(self, timestamp: datetime) -> Weather | None:
         hour = timestamp.replace(minute=0, second=0, microsecond=0, tzinfo=None)

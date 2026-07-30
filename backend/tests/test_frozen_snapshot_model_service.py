@@ -19,17 +19,9 @@ from app.services.demand_forecast_model_service import (
 )
 
 
-class PredictOnlyEstimator:
-    def predict(self, rows):
-        return [rows[0][0] + 25.0]
-
-    def fit(self, *_args, **_kwargs):  # pragma: no cover - must never run
-        raise AssertionError("fit must not be called")
-
-
 class CanonicalPredictOnlyEstimator:
     def predict(self, rows):
-        return [rows[0][0]]
+        return [row[0] for row in rows]
 
     def fit(self, *_args, **_kwargs):  # pragma: no cover - must never run
         raise AssertionError("fit must not be called")
@@ -93,46 +85,10 @@ def _valid_v2_artifact(row: ForecastTrainingRow) -> dict[str, object]:
 
 def test_missing_artifact_fails_closed_without_refit(tmp_path: Path):
     service = FrozenSnapshotModelService(tmp_path / "missing.joblib")
-    metadata, forecasts = service.predict([])
+    metadata, forecasts = service.predict_rows({})
     assert metadata.status == "NO_FROZEN_MODEL_ARTIFACT"
     assert metadata.preprocessing_refit is False
     assert forecasts == []
-
-
-def test_frozen_artifact_is_predict_only_and_excludes_snapshot(tmp_path: Path):
-    path = tmp_path / "model.joblib"
-    joblib.dump(
-        {
-            "schema_version": "wgdss-frozen-demand-model-v1",
-            "model_name": "TestModel",
-            "model_version": "test-v1",
-            "feature_profile": "test",
-            "training_start_at": "2025-10-01T00:00:00",
-            "training_end_at": "2026-05-31T23:00:00",
-            "snapshot_used_for_training": False,
-            "feature_names": ["current_demand_mw"],
-            "fill_values": {},
-            "horizon_models": {
-                1: {"pipeline": PredictOnlyEstimator(), "residual_std_mw": 10.0}
-            },
-        },
-        path,
-    )
-    service = FrozenSnapshotModelService(path)
-    metadata, forecasts = service.predict(
-        [
-            {
-                "horizon_hours": 1,
-                "forecast_timestamp": datetime(2026, 7, 23, 12),
-                "input_quality": "GOOD",
-                "features": {"current_demand_mw": 1200.0},
-            }
-        ]
-    )
-    assert metadata.status == "READY"
-    assert metadata.snapshot_used_for_training is False
-    assert metadata.preprocessing_refit is False
-    assert forecasts[0].forecast_demand_mw == 1225.0
 
 
 def test_v2_artifact_uses_frozen_transform_for_canonical_row(tmp_path: Path):
@@ -158,6 +114,40 @@ def test_v2_artifact_uses_frozen_transform_for_canonical_row(tmp_path: Path):
     assert forecasts[0].forecast_timestamp == row.target_timestamp
     assert forecasts[0].validation_mae_mw == 8.0
     assert len(_feature_vector(row, transform)) == len(MODEL_VECTOR_FEATURE_NAMES)
+
+
+def test_v2_artifact_vectorizes_independent_as_of_rows(tmp_path: Path):
+    first = ForecastTrainingRow(
+        feature_timestamp=datetime(2026, 6, 1, 10),
+        horizon_hours=1,
+        target_timestamp=datetime(2026, 6, 1, 11),
+        target_demand_mw=1010,
+        current_demand_mw=1000,
+        hour_of_day=10,
+        day_of_week=0,
+        source_quality_status="GOOD",
+    )
+    second = ForecastTrainingRow(
+        feature_timestamp=datetime(2026, 6, 1, 11),
+        horizon_hours=1,
+        target_timestamp=datetime(2026, 6, 1, 12),
+        target_demand_mw=1020,
+        current_demand_mw=1010,
+        hour_of_day=11,
+        day_of_week=0,
+        source_quality_status="GOOD",
+    )
+    path = tmp_path / "batch-model-v2.joblib"
+    joblib.dump(_valid_v2_artifact(first), path)
+
+    metadata, forecasts = FrozenSnapshotModelService(path).predict_row_batches(
+        {"10:00": first, "11:00": second}
+    )
+
+    assert metadata.status == "READY"
+    assert set(forecasts) == {"10:00", "11:00"}
+    assert forecasts["10:00"].forecast_timestamp == first.target_timestamp
+    assert forecasts["11:00"].forecast_timestamp == second.target_timestamp
 
 
 def test_v2_artifact_rejects_changed_feature_schema(tmp_path: Path):
@@ -235,3 +225,27 @@ def test_v2_prediction_is_repeatable_without_mutating_artifact(tmp_path: Path):
     second = service.predict_rows({1: row})[1]
 
     assert first == second
+
+
+def test_v2_prediction_cannot_read_inference_target_demand(tmp_path: Path):
+    row = ForecastTrainingRow(
+        feature_timestamp=datetime(2026, 6, 1, 10),
+        horizon_hours=1,
+        target_timestamp=datetime(2026, 6, 1, 11),
+        target_demand_mw=1010.0,
+        current_demand_mw=1000.0,
+        lag_1h_demand_mw=990.0,
+        hour_of_day=10,
+        day_of_week=0,
+        source_quality_status="GOOD",
+    )
+    path = tmp_path / "target-blind.joblib"
+    joblib.dump(_valid_v2_artifact(row), path)
+    service = FrozenSnapshotModelService(path)
+
+    original = service.predict_rows({1: row})[1][0]
+    row.target_demand_mw = 9999.0
+    altered = service.predict_rows({1: row})[1][0]
+
+    assert original.forecast_demand_mw == altered.forecast_demand_mw
+    assert original.forecast_timestamp == altered.forecast_timestamp

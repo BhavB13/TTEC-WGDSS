@@ -1,5 +1,10 @@
 # WGDSS Architecture
 
+> **Superseded in part.** This document describes `DashboardTimeProvider`, which was removed on 2026-07-29. See
+> `docs/SystemArchitecture.md` for the current description and
+> `docs/CodeReviewFindingsAndFixes.md` for the reason.
+> Retained as a historical reference.
+
 ## Context Diagram
 
 ```mermaid

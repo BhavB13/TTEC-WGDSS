@@ -1,13 +1,13 @@
 from datetime import date
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query
 
+from app.api.shared_services import dashboard_service
 from app.core.config import settings
 from app.schemas.dashboard import DashboardSnapshotResponse
-from app.services.dashboard_service import DashboardService
+from app.services.grid_service import GridDataValidationError
 
 router = APIRouter()
-dashboard_service = DashboardService()
 
 
 @router.get(
@@ -21,10 +21,18 @@ async def get_dashboard_snapshot(
     force_refresh: bool = Query(default=False),
     selected_date: date | None = Query(default=None),
 ) -> DashboardSnapshotResponse:
-    return await dashboard_service.get_snapshot(
-        latitude=latitude,
-        longitude=longitude,
-        days=days,
-        force_refresh=force_refresh,
-        selected_date=selected_date,
-    )
+    try:
+        return await dashboard_service.get_snapshot(
+            latitude=latitude,
+            longitude=longitude,
+            days=days,
+            force_refresh=force_refresh,
+            selected_date=selected_date,
+        )
+    except GridDataValidationError as exc:
+        # Upstream telemetry failed validation. This is a bad-gateway
+        # condition, not an internal fault.
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        # A required upstream source is unavailable and no cached value exists.
+        raise HTTPException(status_code=503, detail=str(exc)) from exc

@@ -143,10 +143,12 @@ class ExcelSnapshotScadaProvider(GridProvider):
         self,
         source_path: str | Path,
         *,
+        source_name: str | None = None,
         imported_at: datetime | None = None,
         future_tolerance: timedelta = timedelta(minutes=5),
     ) -> None:
         self.source_path = Path(source_path)
+        self.source_name = Path(source_name).name if source_name else self.source_path.name
         self.imported_at = (imported_at or datetime.now(TRINIDAD_TZ)).astimezone(
             TRINIDAD_TZ
         )
@@ -217,12 +219,14 @@ class ExcelSnapshotScadaProvider(GridProvider):
             else None
         )
         summary = SnapshotImportSummary(
-            source_filename=self.source_path.name,
-            source_path=self.source_path.name,
+            source_filename=self.source_name,
+            source_path=self.source_name,
             source_file_hash=source_hash_before,
             source_format=(
                 "zip_csv_excel_export"
                 if self.source_path.suffix.lower() == ".zip"
+                else "xlsx_excel_export"
+                if self.source_path.suffix.lower() == ".xlsx"
                 else "csv_excel_export"
             ),
             imported_at=self.imported_at,
@@ -305,10 +309,12 @@ class ExcelSnapshotScadaProvider(GridProvider):
         suffix = self.source_path.suffix.lower()
         if suffix == ".csv":
             return [(self.source_path.name, self.source_path.read_bytes())]
+        if suffix == ".xlsx":
+            return self._read_xlsx_members()
         if suffix != ".zip":
             raise ValueError(
-                "ExcelSnapshotScadaProvider supports CSV files or ZIP archives "
-                "containing CSV trend exports"
+                "ExcelSnapshotScadaProvider supports .xlsx, .csv, or .zip "
+                "archives containing CSV trend exports"
             )
         try:
             with ZipFile(self.source_path) as archive:
@@ -327,6 +333,57 @@ class ExcelSnapshotScadaProvider(GridProvider):
                 ]
         except BadZipFile as exc:
             raise ValueError("SCADA snapshot is not a valid ZIP archive") from exc
+
+    def _read_xlsx_members(self) -> list[tuple[str, bytes]]:
+        try:
+            from openpyxl import load_workbook
+        except ImportError as exc:  # pragma: no cover - dependency guard
+            raise RuntimeError(
+                "XLSX import requires the openpyxl package"
+            ) from exc
+
+        workbook = load_workbook(
+            filename=self.source_path,
+            read_only=True,
+            data_only=True,
+        )
+        members: list[tuple[str, bytes]] = []
+        try:
+            for worksheet in workbook.worksheets:
+                rows = worksheet.iter_rows(values_only=True)
+                header: list[str] | None = None
+                output = io.StringIO()
+                writer = csv.writer(output)
+                for row_number, values in enumerate(rows, start=1):
+                    cells = [_cell_text(value) for value in values]
+                    if header is None:
+                        normalized = {
+                            _normalize_header(value)
+                            for value in cells
+                            if value.strip()
+                        }
+                        if REQUIRED_HEADERS.issubset(normalized):
+                            header = cells
+                            writer.writerow(header)
+                        elif row_number >= 50:
+                            break
+                        continue
+                    writer.writerow(cells)
+                if header is not None:
+                    members.append(
+                        (
+                            f"{worksheet.title}.csv",
+                            output.getvalue().encode("utf-8"),
+                        )
+                    )
+        finally:
+            workbook.close()
+        if not members:
+            raise ValueError(
+                "SCADA workbook contains no worksheet with the required OSI "
+                "trend-export headers"
+            )
+        return members
 
     def _parse_csv_member(
         self,
@@ -639,6 +696,14 @@ def _decode_csv(payload: bytes) -> str:
         except UnicodeDecodeError:
             continue
     raise ValueError("CSV member is not UTF-8, UTF-16, or CP1252")
+
+
+def _cell_text(value: object) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, datetime):
+        return value.isoformat(sep=" ")
+    return str(value)
 
 
 def _normalize_header(value: str) -> str:

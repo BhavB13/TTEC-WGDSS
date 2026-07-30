@@ -74,10 +74,16 @@ class FrozenModelMetadata(BaseModel):
 class ExperimentWeatherSnapshot(BaseModel):
     fetched_at: datetime
     boundary_timestamp: datetime
+    requested: bool = True
+    applied_to_model: bool = False
+    mode: str = "TRINIDAD_WEIGHTED_LIVE"
+    alignment_status: str = "UNVERIFIED"
     current: dict[str, object] | None = None
     forecast: list[dict[str, object]] = Field(default_factory=list)
     observed_temperature_source: str = "SCADA snapshot"
     post_boundary_weather_source: str | None = None
+    provider_names: list[str] = Field(default_factory=list)
+    aggregation_label: str | None = None
     response_hash: str
     warnings: list[str] = Field(default_factory=list)
 
@@ -120,10 +126,40 @@ class ExperimentalSessionArtifacts(BaseModel):
     cleaned_audit_path: str
     weather_snapshot_path: str
     test_report_path: str
+    source_snapshot_path: str | None = None
+
+
+class ForecastAccuracyPoint(BaseModel):
+    horizon_hours: int
+    timestamp: datetime
+    predicted_demand_mw: float
+    actual_demand_mw: float
+    error_mw: float
+    absolute_error_mw: float
+    absolute_percentage_error: float | None = None
+
+
+class ForecastAccuracySummary(BaseModel):
+    status: Literal["AVAILABLE", "PARTIAL", "PENDING", "UNAVAILABLE"] = "PENDING"
+    sample_count: int = 0
+    mae_mw: float | None = None
+    rmse_mw: float | None = None
+    mape_percent: float | None = None
+    points: list[ForecastAccuracyPoint] = Field(default_factory=list)
+    message: str = "Later actual SCADA values are required for scoring"
+
+
+class LiveScadaEvaluationContext(BaseModel):
+    mode: Literal["LATEST_AS_LIVE", "HOLDOUT_REPLAY"] = "LATEST_AS_LIVE"
+    holdout_hours: int = 0
+    inference_boundary: datetime
+    source_latest_timestamp: datetime
+    withheld_actual_hours: int = 0
+    label: str = "SIMULATED LIVE IMPORT"
 
 
 class LiveScadaTestSession(BaseModel):
-    schema_version: str = "wgdss-live-scada-test-v1"
+    schema_version: str = "wgdss-live-scada-test-v2"
     session_id: str
     experiment_label: str = "EXPERIMENTAL - STATIC SCADA SNAPSHOT"
     advisory_notice: str = (
@@ -131,6 +167,11 @@ class LiveScadaTestSession(BaseModel):
     )
     created_at: datetime
     source: SnapshotImportSummary
+    inference_snapshot: SnapshotHourlyPoint | None = None
+    evaluation: LiveScadaEvaluationContext | None = None
+    accuracy: ForecastAccuracySummary = Field(
+        default_factory=ForecastAccuracySummary
+    )
     model: FrozenModelMetadata
     weather: ExperimentWeatherSnapshot
     model_inputs: list[dict[str, object]] = Field(default_factory=list)

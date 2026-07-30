@@ -30,9 +30,13 @@ const REPLAY_CONTROL_PATH = "/api/v1/replay/control";
 const CAPACITY_PLAN_EVALUATE_PATH = "/api/v1/capacity-plan/evaluate";
 const LIVE_SCADA_EXPERIMENT_PATH = "/api/v1/experiments/live-scada-snapshot";
 
-async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+async function requestJson<T>(
+  path: string,
+  init?: RequestInit,
+  timeoutMs = 20_000,
+): Promise<T> {
   const controller = new AbortController();
-  const timeoutId = window.setTimeout(() => controller.abort(), 20_000);
+  const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs);
 
   let response: Response;
   try {
@@ -46,7 +50,7 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
     });
   } catch (cause) {
     if (cause instanceof Error && cause.name === "AbortError") {
-      throw new Error("Dashboard request timed out after 20 seconds");
+      throw new Error(`Request timed out after ${Math.round(timeoutMs / 1000)} seconds`);
     }
     throw cause;
   } finally {
@@ -138,9 +142,11 @@ export async function getStormTracking(options?: {
 }
 
 export async function controlReplay(input: {
-  action: "play" | "pause" | "reset" | "step" | "configure";
+  action: "play" | "pause" | "reset" | "step" | "configure" | "seek";
   step_minutes?: number;
   speed_multiplier?: number;
+  target_date?: string;
+  target_hour?: number;
 }): Promise<ReplayStatus> {
   return requestJson<ReplayStatus>(REPLAY_CONTROL_PATH, {
     method: "POST",
@@ -170,9 +176,39 @@ export function getLatestLiveScadaSession(): Promise<LiveScadaTestSession> {
   );
 }
 
-export function runLiveScadaSession(): Promise<LiveScadaTestSession> {
+export function runLiveScadaSession(options?: {
+  useWeather?: boolean;
+  evaluationMode?: "LATEST_AS_LIVE" | "HOLDOUT_REPLAY";
+  holdoutHours?: number;
+}): Promise<LiveScadaTestSession> {
+  const params = new URLSearchParams({
+    use_weather: String(options?.useWeather ?? true),
+    evaluation_mode: options?.evaluationMode ?? "LATEST_AS_LIVE",
+    holdout_hours: String(options?.holdoutHours ?? 6),
+  });
   return requestJson<LiveScadaTestSession>(
-    `${LIVE_SCADA_EXPERIMENT_PATH}/sessions/run`,
+    `${LIVE_SCADA_EXPERIMENT_PATH}/sessions/run?${params.toString()}`,
     { method: "POST" },
+    90_000,
+  );
+}
+
+export function uploadLiveScadaSession(
+  file: File,
+  options: {
+    useWeather: boolean;
+    evaluationMode: "LATEST_AS_LIVE" | "HOLDOUT_REPLAY";
+    holdoutHours: number;
+  },
+): Promise<LiveScadaTestSession> {
+  const body = new FormData();
+  body.set("file", file, file.name);
+  body.set("use_weather", String(options.useWeather));
+  body.set("evaluation_mode", options.evaluationMode);
+  body.set("holdout_hours", String(options.holdoutHours));
+  return requestJson<LiveScadaTestSession>(
+    `${LIVE_SCADA_EXPERIMENT_PATH}/sessions/upload`,
+    { method: "POST", body },
+    90_000,
   );
 }

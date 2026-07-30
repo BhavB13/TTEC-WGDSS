@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from statistics import median
 from typing import Any
-from zipfile import BadZipFile, ZipFile
+from zipfile import BadZipFile, ZipFile, ZipInfo
 
 from sqlalchemy import select
 
@@ -21,6 +21,31 @@ from app.services.scada_snapshot_service import SCADA_TAG_FIELD_MAP, ScadaSnapsh
 
 MAX_ARCHIVE_MEMBER_BYTES = 100 * 1024 * 1024
 MIN_PERIOD_INFERENCE_CONFIDENCE = 0.80
+ARCHIVE_READ_CHUNK_BYTES = 1024 * 1024
+
+
+def _read_member_bounded(archive: ZipFile, info: ZipInfo) -> bytes:
+    """Decompress one archive member without trusting its declared size.
+
+    The central-directory ``file_size`` is attacker-controlled and need not
+    match what the compressed stream actually inflates to. Reading in bounded
+    chunks caps real decompressed bytes, so an understated header cannot be
+    used to expand an oversized member into memory.
+    """
+    chunks: list[bytes] = []
+    total = 0
+    with archive.open(info) as member:
+        while True:
+            chunk = member.read(ARCHIVE_READ_CHUNK_BYTES)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > MAX_ARCHIVE_MEMBER_BYTES:
+                raise ValueError(
+                    f"Archive member exceeds size limit while reading: {info.filename}"
+                )
+            chunks.append(chunk)
+    return b"".join(chunks)
 
 
 @dataclass(frozen=True)
@@ -293,7 +318,7 @@ class ScadaArchiveService:
                     raise ValueError(
                         f"Archive member exceeds size limit: {info.filename}"
                     )
-                payload = archive.read(info)
+                payload = _read_member_bounded(archive, info)
                 initial = self.import_service.parse_measurements_bytes(payload)
                 if not initial.measurements:
                     raise ValueError(f"SCADA CSV contains no rows: {info.filename}")

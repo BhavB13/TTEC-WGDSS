@@ -7,6 +7,7 @@ from pathlib import Path
 from zipfile import ZipFile
 
 import pytest
+from openpyxl import Workbook
 
 from app.providers.excel_snapshot_scada_provider import (
     ExcelSnapshotScadaProvider,
@@ -97,3 +98,43 @@ def test_snapshot_source_is_not_modified(tmp_path: Path):
     result = provider.load_snapshot()
     assert source.read_bytes() == before
     assert not result.summary.missing_required_variables
+
+
+def test_snapshot_reads_native_xlsx_worksheets(tmp_path: Path):
+    source = tmp_path / "snapshot.xlsx"
+    workbook = Workbook()
+    workbook.remove(workbook.active)
+    tags = dict(TAGS)
+    tags["ta"] = ("GSYS SYSTEM_AVAIL_TOTAL", 1350.0)
+    for sheet_name, (tag, value) in tags.items():
+        sheet = workbook.create_sheet(sheet_name[:31])
+        sheet.append(["OSI trend export"])
+        sheet.append(HEADERS)
+        sheet.append(
+            [
+                1,
+                tag,
+                datetime(2026, 7, 23, 0, 0),
+                datetime(2026, 7, 23, 1, 0),
+                None,
+                value,
+                None,
+                value,
+                value,
+                "Good",
+            ]
+        )
+    workbook.save(source)
+    workbook.close()
+
+    result = ExcelSnapshotScadaProvider(
+        source,
+        imported_at=datetime(2026, 7, 23, 12, tzinfo=TRINIDAD_TZ),
+    ).load_snapshot()
+
+    assert result.summary.source_format == "xlsx_excel_export"
+    assert result.summary.cleaned_record_count == 5
+    assert result.summary.latest_valid_timestamp == datetime(
+        2026, 7, 23, 1, tzinfo=TRINIDAD_TZ
+    )
+    assert result.summary.missing_required_variables == []

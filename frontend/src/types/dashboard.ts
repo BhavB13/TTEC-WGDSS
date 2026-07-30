@@ -298,6 +298,10 @@ export interface OperationalTrendPoint {
 export interface LoadForecastPoint {
   timestamp: string;
   forecast_demand_mw: number;
+  prior_hour_forecast_mw?: number | null;
+  prior_hour_forecast_issued_at?: string | null;
+  prior_hour_forecast_source?: string | null;
+  prior_hour_forecast_model?: string | null;
   historical_average_mw: number;
   actual_demand_mw?: number | null;
   actual_temperature_c?: number | null;

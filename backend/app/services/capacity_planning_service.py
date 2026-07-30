@@ -407,9 +407,13 @@ class CapacityPlanningService:
         actions: list[CapacityStartActionResponse],
     ) -> None:
         available = context.total_available_capacity_mw
-        if available is None or available < context.current_tra_mw:
+        if available is None:
             return
-        configured_headroom = available - context.current_tra_mw
+        # TA below TRA is an inconsistent telemetry state, not evidence of
+        # startable margin. Treat headroom as zero so a plan cannot claim
+        # capacity that was never validated as available. Previously this
+        # returned early and skipped the check entirely.
+        configured_headroom = max(0.0, available - context.current_tra_mw)
         requested = sum(
             action.total_capacity_mw
             for action in actions

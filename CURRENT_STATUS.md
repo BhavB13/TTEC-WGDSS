@@ -1,6 +1,27 @@
 # Current Status
 
-Last updated: 2026-07-26
+Last updated: 2026-07-29
+
+## Forecast Metric Notice
+
+An independent source-code review corrected a feature-availability gap in
+`forecast_dataset_service.py`. Feature-side lags, rolling windows, and rates
+previously resolved snapshots by observation hour without checking that the
+snapshot had arrived by the forecast issue time.
+
+The correction changes model input values.
+
+Every forecast accuracy figure recorded in the `Latest Validation` section
+below was produced before that correction. Those figures, the frozen
+`demand-forecast-v5.0` artifact, its prediction-interval coverage, and its
+per-horizon method selection are all unverified against the corrected feature
+construction.
+
+Treat them as provisional until retraining and revalidation complete. See
+[docs/CodeReviewFindingsAndFixes.md](docs/CodeReviewFindingsAndFixes.md)
+section 5, risk-register item `ML-019`, and [NEXT_TASKS.md](NEXT_TASKS.md).
+
+No model was retrained during the review.
 
 ## Snapshot
 
@@ -92,6 +113,25 @@ archive. Neither path is a live T&TEC feed.
 - Deterministic 8,760-row 2025 SCADA/weather demonstration archive.
 - June replay cursor with Play/Pause/Step/Reset, configurable interval/rate, and
   persistent progress.
+- Replay bounds now come from quality-accepted five-tag SCADA evidence rather
+  than the nominal calendar month. The current archive supports June 3 through
+  June 26; only complete days are selectable for as-of model testing. June 11,
+  16, and 21 remain visible as source-quality gaps but are excluded from the
+  live-like date selector, while June 27-30 are excluded because TA/TRA is not
+  available.
+- Selecting a replay date now seeks the persisted cursor to midnight and runs
+  the same frozen demand, capacity-risk, guidance, and forward-chart path used
+  by the latest simulated-live interval. It no longer switches to a static
+  completed-day-only view. Manual seek persists across refreshes; `Sync Now`
+  explicitly returns to the latest usable SCADA interval.
+- Model training cutoff and forecast issue time are separate provenance fields.
+  The frozen `demand-forecast-v5.0` status reports its May 31 training cutoff,
+  while each replay forecast reports the selected June as-of issue time.
+- The load chart now compares each revealed hour with the frozen model's
+  previous-hour `+1h` forecast. Stored issued cohorts are preferred; missing
+  cohorts are reconstructed from the exact `t-1` cutoff, labelled as such, and
+  summarized with elapsed `+1h` MAE. The current-cursor full-day profile is not
+  used as the past accuracy trace.
 - Full-day weather-informed load forecast, revealed actuals, historical hourly
   baseline, 48-hour trends, and 12-month analytics. Persisted 1h-through-6h artifacts
   replace the corresponding chart points only when their source cursor matches
@@ -163,6 +203,14 @@ archive. Neither path is a live T&TEC feed.
 - A newer batch grid boundary cannot be combined with a stale frozen forecast
   cohort; missing or invalid frozen inference fails closed rather than invoking
   runtime training or substituting the statistical full-day profile.
+- The full-day chart now draws the cyan forecast only from the latest observed
+  boundary forward. Retrospective profile values are no longer overlaid on
+  already observed demand, and the displayed MAE is explicitly labelled as
+  validation evidence.
+- A read-only frozen-model integrity audit verifies the October-May cutoff,
+  compares June predictions with honest baselines, checks for exact target
+  copying, and confirms that changing the inference target does not alter a
+  prediction.
 - The future historian provider remains configuration-disabled and
   transport-free. It has no write, control, acknowledgment, start, or stop
   capability.
@@ -175,6 +223,8 @@ and validation only. Demand and Spin are labelled `Other`, so 569 aligned hours
 are conditionally usable rather than `Good`; 153 other hourly buckets are
 degraded by coverage or excluded quality. Less than one month of common history
 is insufficient for seasonal, holiday, outage, or production validation.
+Full five-tag replay evidence ends on June 26; demand, temperature, and spin
+rows after that date must not be presented as complete capacity evidence.
 
 Open-Meteo historical weather supplies observed humidity, rainfall, cloud,
 wind, and pressure at Piarco. Because archived provider-issued forecast runs
@@ -183,6 +233,12 @@ past-observation hourly baseline. Future observed weather is never used as a
 forecast feature.
 
 ## Latest Validation
+
+Every forecast accuracy figure in this section was measured before the
+feature-availability correction described in the notice at the top of this
+document. Treat all MAE, RMSE, MAPE, and coverage values here as provisional
+until retraining and revalidation complete. Test counts and structural results
+in this section are current.
 
 - The June 20 02:00 demand source interval is 1,028.35 MW. Because the following
   interval begins at 02:59:10, the correct duration-weighted 02:00-03:00 value is
@@ -217,14 +273,28 @@ forecast feature.
   model was being compared with a synthetic day outside complete SCADA
   coverage. Source routing reduced chart MAE against revealed values from
   187.15 MW to 8.91 MW and maximum absolute error from 353.85 MW to 71.11 MW.
-- Backend suite: 207 tests pass, including ingestion, resampling, leakage,
+- A read-only June audit rebuilt as-of features at 181 issue times and scored
+  1,086 frozen +1h-through-6h predictions only after their targets occurred.
+  It found no exact copies within 0.01 MW, confirmed target-value blindness,
+  and measured MAE from 17.49 MW (+1h) to 26.37 MW (+6h). A faster 46-issue
+  rerun also passed after the replay-selection changes.
+- Source-code review of 2026-07-29 fixed eighteen defects, referred three to the
+  risk register, and withdrew one applied change after independent review. A
+  second independent pass found `CR-021`, a high-severity availability-leakage
+  defect in the isolated live-SCADA experiment feature builder of the same class
+  as `CR-001`. Experiment results produced before that fix were not
+  leakage-safe and must not be compared with later results. The test counts
+  below are the post-review figures. The review record is
+  [docs/CodeReviewFindingsAndFixes.md](docs/CodeReviewFindingsAndFixes.md).
+- Backend suite: 227 tests pass, including ingestion, resampling, leakage,
   forecasting, replay, dashboard, continuous operating risk, exact 20/50/80%
   probabilities, chronological Brier-score backtesting, current-TRA anchoring,
   20/60-minute lead-time behavior, unavailable telemetry, block limits, and the
   capacity-plan API, frozen artifact integrity, deterministic as-of features,
-  batch content deduplication/watermarks, complete frozen cohorts, and the
-  fail-closed historian boundary.
-- Frontend Vitest suite: 12 tests pass.
+  batch content deduplication/watermarks, complete frozen cohorts, the
+  fail-closed historian boundary, feature-availability gating, and response
+  header behaviour.
+- Frontend Vitest suite: 13 tests pass.
 - Frontend production build passes.
 - The Risk and Guidance workspaces were visually verified at 1366x768 with no
   document scroll, horizontal overflow, overlapping panels, or clipped risk

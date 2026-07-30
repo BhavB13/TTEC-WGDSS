@@ -385,7 +385,7 @@ export const dashboardFixture: DashboardSnapshot = {
     active_model: "persistence",
     model_version: "demand-forecast-v1.3",
     mode: "BASELINE_ACTIVE",
-    trained_through: "2026-06-27T13:00:00-04:00",
+    trained_through: "2026-05-31T23:00:00-04:00",
     metrics: {
       mae: 10,
       rmse: 12,
@@ -446,6 +446,20 @@ export const replayDashboardFixture: DashboardSnapshot = {
     full_day_load_forecast: Array.from({ length: 24 }, (_, hour) => ({
       timestamp: `2025-06-01T${String(hour).padStart(2, "0")}:00:00-04:00`,
       forecast_demand_mw: 800 + hour * 10,
+      prior_hour_forecast_mw: hour <= 8 ? 798 + hour * 10 : null,
+      prior_hour_forecast_issued_at:
+        hour <= 8
+          ? new Date(
+              Date.parse(
+                `2025-06-01T${String(hour).padStart(2, "0")}:00:00-04:00`,
+              ) -
+                60 * 60 * 1000,
+            ).toISOString()
+          : null,
+      prior_hour_forecast_source:
+        hour <= 8 ? "RECONSTRUCTED_AS_OF_FROZEN_MODEL" : null,
+      prior_hour_forecast_model:
+        hour <= 8 ? "LoadStateWeatherEnsemble" : null,
       historical_average_mw: 790 + hour * 9,
       actual_demand_mw: hour <= 8 ? 795 + hour * 10 : null,
       actual_temperature_c: hour <= 8 ? 25 + hour * 0.4 : null,

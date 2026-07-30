@@ -140,7 +140,7 @@ class ModelStatusService:
             active_model=primary.model_name,
             model_version=primary.model_version,
             mode=primary.quality_status,
-            trained_through=primary.source_cursor_at,
+            trained_through=primary.training_end_at,
             generated_at=primary.generated_at,
             feature_profile=primary.feature_profile,
             validation_status=primary.validation_status,
@@ -354,10 +354,7 @@ class ModelStatusService:
             active_model=latest.model_name,
             model_version=latest.model_version,
             mode=latest.quality_status,
-            trained_through=(
-                latest.forecast_timestamp
-                - _horizon_delta(latest.horizon_hours)
-            ),
+            trained_through=latest.training_end_at,
             generated_at=latest.generated_at,
             feature_profile=latest.feature_profile,
             validation_status=latest.validation_status,

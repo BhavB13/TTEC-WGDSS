@@ -185,26 +185,49 @@ describe("Dashboard", () => {
     expect(screen.getByText(/Source \/ hour alignment:/i)).toBeInTheDocument();
   });
 
-  it("selects a previous June day across tabs and resets to the active day", async () => {
-    const previousDayFixture = {
-      ...dashboardFixture,
-      grid: {
-        ...dashboardFixture.grid,
-        current_demand_mw: 1010,
-        grid_status: "REPLAY COMPLETE",
-      },
-      replay: null,
+  it("seeks a June day through the simulated-live forecast path", async () => {
+    const latestFixture = {
+      ...replayDashboardFixture,
       time_context: {
-        ...dashboardFixture.time_context,
+        ...replayDashboardFixture.time_context,
+        selected_date: "2026-06-21",
+        active_date: "2026-06-21",
+        is_active_day: true,
+        available_start: "2026-06-20",
+        available_end: "2026-06-21",
+        available_dates: ["2026-06-20", "2026-06-21"],
+      },
+    };
+    const soughtFixture = {
+      ...latestFixture,
+      grid: {
+        ...latestFixture.grid,
+        current_demand_mw: 1010,
+        grid_status: "REPLAY AS-OF",
+      },
+      replay: latestFixture.replay
+        ? {
+            ...latestFixture.replay,
+            status: {
+              ...latestFixture.replay.status,
+              cursor_at: "2025-06-20T00:00:00-04:00",
+              is_playing: false,
+              clock_aligned: false,
+            },
+          }
+        : null,
+      time_context: {
+        ...latestFixture.time_context,
         selected_date: "2026-06-20",
-        is_active_day: false,
-        displayed_at: "2026-06-20T23:00:00",
-        value_classification: "SIMULATED_REPLAY_DAY",
+        active_date: "2026-06-20",
+        is_active_day: true,
+        displayed_at: "2026-06-20T00:00:00",
+        value_classification: "SIMULATED_LIVE",
         source: "AspenTech OSI June 2026 trend exports",
-        record_count: 24,
+        record_count: 1,
         series: [
           {
-            timestamp: "2026-06-20T23:00:00",
+            timestamp: "2026-06-20T00:00:00",
             demand_mw: 1010,
             generation_tra_mw: 1190,
             spinning_reserve_mw: 80,
@@ -217,55 +240,53 @@ describe("Dashboard", () => {
         ],
       },
     };
-    getDashboardSnapshot.mockImplementation(
-      (options?: { selectedDate?: string | null }) =>
-        Promise.resolve(
-          options?.selectedDate === "2026-06-20"
-            ? previousDayFixture
-            : dashboardFixture,
-        ),
-    );
+    let currentFixture = latestFixture;
+    getDashboardSnapshot.mockImplementation(() => Promise.resolve(currentFixture));
+    controlReplay.mockImplementation((input: { action: string }) => {
+      currentFixture = input.action === "seek" ? soughtFixture : latestFixture;
+      return Promise.resolve(currentFixture.replay?.status);
+    });
     const user = userEvent.setup();
     render(<Dashboard />);
-    await screen.findByText(/ACTIVE · SIMULATED PRESENT/i);
+    await screen.findByText(/LATEST · SIMULATED-LIVE REPLAY/i);
 
     const dateInput = screen.getByLabelText("June replay date");
     fireEvent.change(dateInput, { target: { value: "2026-06-19" } });
     expect(
-      screen.getByText("That date is unavailable in the June replay."),
+      screen.getByText(
+        "That date does not contain a complete five-tag SCADA replay day.",
+      ),
     ).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Previous available day" }));
     await waitFor(() =>
-      expect(getDashboardSnapshot).toHaveBeenLastCalledWith(
-        expect.objectContaining({
-          selectedDate: "2026-06-20",
-        }),
-      ),
+      expect(controlReplay).toHaveBeenCalledWith({
+        action: "seek",
+        target_date: "2026-06-20",
+        target_hour: 0,
+      }),
     );
     expect(
-      await screen.findByText(/PREVIOUS DAY · JUNE REPLAY/i),
+      await screen.findByText(/HISTORICAL · AS-OF LIVE REPLAY/i),
     ).toBeInTheDocument();
     expect(screen.getAllByText("1010 MW").length).toBeGreaterThan(0);
-    expect(screen.getByText("ARCHIVED")).toBeInTheDocument();
-    expect(screen.getByText("NOT APPLICABLE")).toBeInTheDocument();
-    expect(screen.getByText(/REPLAY COMPLETE/)).toBeInTheDocument();
+    expect(screen.getByTestId("replay-load-chart")).toBeInTheDocument();
     expect(weatherMapProps).toHaveBeenLastCalledWith(
-      expect.objectContaining({ liveSamplingEnabled: false }),
+      expect.objectContaining({ liveSamplingEnabled: true }),
     );
 
     await user.click(screen.getByRole("button", { name: "Demand Forecast" }));
-    expect(screen.getByTestId("selected-day-chart")).toBeInTheDocument();
+    expect(screen.queryByTestId("selected-day-chart")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Analytics" }));
-    expect(screen.getByText(/PREVIOUS DAY · JUNE REPLAY/i)).toBeInTheDocument();
+    expect(screen.getByText(/HISTORICAL · AS-OF LIVE REPLAY/i)).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Return to Active Day" }));
+    await user.click(screen.getByRole("button", { name: "Return to Latest SCADA" }));
     await waitFor(() =>
-      expect(getDashboardSnapshot).toHaveBeenLastCalledWith(
-        expect.objectContaining({ selectedDate: null }),
-      ),
+      expect(controlReplay).toHaveBeenCalledWith({ action: "reset" }),
     );
-    expect(await screen.findByText(/ACTIVE · SIMULATED PRESENT/i)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/LATEST · SIMULATED-LIVE REPLAY/i),
+    ).toBeInTheDocument();
     expect(weatherMapProps).toHaveBeenLastCalledWith(
       expect.objectContaining({ liveSamplingEnabled: true }),
     );

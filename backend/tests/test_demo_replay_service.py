@@ -1,8 +1,9 @@
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import sessionmaker
 
@@ -136,6 +137,91 @@ def test_demo_seed_separates_year_archive_from_june_replay(replay_service):
             )
             > 0.1
             for row in sample
+        )
+
+
+def test_replay_window_clamps_to_quality_accepted_five_tag_evidence(tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'bounded-replay.db'}")
+    Base.metadata.create_all(engine)
+    session_factory = sessionmaker(bind=engine, expire_on_commit=False)
+    service = DemoReplayService(
+        session_factory=session_factory,
+        clock=lambda: datetime(
+            2026,
+            7,
+            28,
+            10,
+            tzinfo=ZoneInfo("America/Port_of_Spain"),
+        ),
+    )
+    service.ensure_seeded()
+    with session_factory() as session:
+        for day in (3, 26):
+            for hour in range(24):
+                timestamp = datetime(2026, 6, day, hour)
+                demand = 1000.0
+                session.add(
+                    ScadaGridSnapshot(
+                        timestamp=timestamp,
+                        available_at=timestamp + timedelta(hours=1),
+                        current_demand_mw=demand,
+                        temperature_c=28.0,
+                        spinning_reserve_mw=100.0,
+                        available_capacity_mw=1400.0,
+                        online_capacity_mw=1200.0,
+                        reserve_margin_mw=400.0,
+                        reserve_margin_percent=40.0,
+                        online_spare_mw=200.0,
+                        quality_status="GOOD",
+                        missing_fields="",
+                        coverage_percent=100.0,
+                        source="five-tag-test",
+                    )
+                )
+        partial = ScadaGridSnapshot(
+            timestamp=datetime(2026, 6, 27),
+            available_at=datetime(2026, 6, 27, 1),
+            current_demand_mw=1000.0,
+            temperature_c=28.0,
+            spinning_reserve_mw=100.0,
+            available_capacity_mw=None,
+            online_capacity_mw=None,
+            reserve_margin_mw=None,
+            reserve_margin_percent=None,
+            online_spare_mw=None,
+            quality_status="DEGRADED",
+            missing_fields="available_capacity_mw, online_capacity_mw",
+            coverage_percent=0.0,
+            source="three-tag-test",
+        )
+        session.add(partial)
+        session.commit()
+
+    status = service.get_status()
+
+    assert status.replay_start == datetime(2025, 6, 3)
+    assert status.replay_end == datetime(2025, 6, 26, 23)
+    assert status.cursor_at == datetime(2025, 6, 26, 23)
+    assert status.total_replay_records == 576
+    assert not status.is_playing
+    stepped = service.control(ReplayControlRequest(action="step"))
+    assert stepped.cursor_at == datetime(2025, 6, 26, 23)
+    sought = service.control(
+        ReplayControlRequest(
+            action="seek",
+            target_date=date(2026, 6, 3),
+            target_hour=12,
+        )
+    )
+    assert sought.cursor_at == datetime(2025, 6, 3, 12)
+    assert not sought.is_playing
+    assert not sought.clock_aligned
+    with pytest.raises(HTTPException, match="unavailable or incomplete"):
+        service.control(
+            ReplayControlRequest(
+                action="seek",
+                target_date=date(2026, 6, 27),
+            )
         )
 
 
@@ -412,6 +498,37 @@ def test_june_scada_overlay_maps_completed_interval_without_future_leakage(tmp_p
             )
         session.add(
             ScadaReplayForecastResult(
+                source_cursor_at=source_cursor - timedelta(hours=1),
+                feature_timestamp=source_cursor - timedelta(hours=1),
+                forecast_timestamp=source_cursor,
+                horizon_hours=1,
+                forecast_demand_mw=1088,
+                forecast_uncertainty_mw=21,
+                model_name="HistGradientBoostingRegressor",
+                model_version="demand-forecast-v5.0",
+                baseline_name="release-gated",
+                baseline_forecast_mw=1078,
+                quality_status="FROZEN_MODEL_INFERENCE",
+                mae=12.5,
+                rmse=16,
+                mape=1.1,
+                residual_std=15,
+                baseline_mae=20,
+                ml_beats_baseline=True,
+                feature_profile="demand_weather_grid_state_v5",
+                validation_status="RELEASED",
+                training_span_hours=335,
+                train_row_count=250,
+                test_row_count=63,
+                candidate_metrics='{"data_mode": "HISTORICAL_REPLAY"}',
+                training_start_at=datetime(2025, 10, 1),
+                training_end_at=datetime(2026, 5, 31, 23),
+                training_rows=313,
+                generated_at=datetime(2026, 7, 15, tzinfo=timezone.utc),
+            )
+        )
+        session.add(
+            ScadaReplayForecastResult(
                 source_cursor_at=source_cursor + timedelta(hours=1),
                 feature_timestamp=source_cursor + timedelta(hours=1),
                 forecast_timestamp=source_cursor + timedelta(hours=2),
@@ -478,12 +595,31 @@ def test_june_scada_overlay_maps_completed_interval_without_future_leakage(tmp_p
     assert chart_by_hour[11].forecast_demand_mw == 1111
     assert chart_by_hour[12].forecast_demand_mw == 1122
     assert chart_by_hour[16].forecast_demand_mw == 1166
+    assert chart_by_hour[10].prior_hour_forecast_mw == 1088
+    assert (
+        chart_by_hour[10].prior_hour_forecast_issued_at
+        == datetime(2025, 6, 15, 9)
+    )
+    assert (
+        chart_by_hour[10].prior_hour_forecast_source
+        == "STORED_ISSUED_FORECAST"
+    )
+    assert (
+        chart_by_hour[10].prior_hour_forecast_model
+        == "HistGradientBoostingRegressor"
+    )
     assert context["risk_payload"]["forecast_demand_60m"] == 1111
     assert [
         item.horizon_hours for item in context["demand_forecast"].horizons
     ] == [1, 2, 3, 4, 5, 6]
     assert context["model_status"].active_model == "HistGradientBoostingRegressor"
     assert context["model_status"].baseline_comparison.ml_beats_baseline is True
+    assert context["model_status"].trained_through == datetime(
+        2026,
+        5,
+        31,
+        23,
+    )
     assert context["scada_status"].latest_snapshot == datetime(2026, 6, 15, 10)
     assert context["scada_status"].available_at == datetime(2026, 6, 15, 11)
     assert context["scada_status"].mode == "historical_replay"

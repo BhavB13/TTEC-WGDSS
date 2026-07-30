@@ -715,6 +715,13 @@ async def test_batch_dashboard_uses_batch_provider_and_frozen_provenance(
         31,
         23,
     )
+    assert snapshot.model_status is not None
+    assert snapshot.model_status.trained_through == datetime(
+        2026,
+        5,
+        31,
+        23,
+    )
     assert snapshot.inference_provenance.is_stale is False
     assert snapshot.data_quality.grid_status == "BATCH_SCADA_EXPORT"
     assert any(

@@ -26,10 +26,36 @@ export interface ExperimentalForecastPoint {
   forecast_timestamp: string;
   forecast_demand_mw: number;
   uncertainty_mw: number;
+  lower_bound_mw: number;
+  upper_bound_mw: number;
   model_name: string;
   model_version: string;
   status: "MODEL_INFERENCE" | "REFERENCE_ONLY";
+  validation_mae_mw?: number | null;
+  validation_rmse_mw?: number | null;
+  validation_mape_percent?: number | null;
+  validation_residual_std_mw?: number | null;
   reasons: string[];
+}
+
+export interface ForecastAccuracyPoint {
+  horizon_hours: number;
+  timestamp: string;
+  predicted_demand_mw: number;
+  actual_demand_mw: number;
+  error_mw: number;
+  absolute_error_mw: number;
+  absolute_percentage_error?: number | null;
+}
+
+export interface ForecastAccuracySummary {
+  status: "AVAILABLE" | "PARTIAL" | "PENDING" | "UNAVAILABLE";
+  sample_count: number;
+  mae_mw?: number | null;
+  rmse_mw?: number | null;
+  mape_percent?: number | null;
+  points: ForecastAccuracyPoint[];
+  message: string;
 }
 
 export interface ExperimentalRiskPoint {
@@ -51,6 +77,7 @@ export interface LiveScadaTestSession {
   source: {
     source_filename: string;
     source_file_hash: string;
+    source_format: string;
     source_timezone: string;
     imported_at: string;
     available_start?: string | null;
@@ -66,10 +93,22 @@ export interface LiveScadaTestSession {
     hourly_series: SnapshotHourlyPoint[];
     warnings: string[];
   };
+  inference_snapshot?: SnapshotHourlyPoint | null;
+  evaluation?: {
+    mode: "LATEST_AS_LIVE" | "HOLDOUT_REPLAY";
+    holdout_hours: number;
+    inference_boundary: string;
+    source_latest_timestamp: string;
+    withheld_actual_hours: number;
+    label: string;
+  } | null;
+  accuracy: ForecastAccuracySummary;
   model: {
     status: string;
     model_name?: string | null;
     model_version?: string | null;
+    feature_profile?: string | null;
+    training_row_count?: number | null;
     training_start_at?: string | null;
     training_end_at?: string | null;
     training_policy: string;
@@ -80,7 +119,15 @@ export interface LiveScadaTestSession {
   weather: {
     fetched_at: string;
     boundary_timestamp: string;
+    requested: boolean;
+    applied_to_model: boolean;
+    mode: string;
+    alignment_status: string;
+    current?: Record<string, unknown> | null;
+    forecast: Array<Record<string, unknown>>;
     post_boundary_weather_source?: string | null;
+    provider_names: string[];
+    aggregation_label?: string | null;
     response_hash: string;
     warnings: string[];
   };

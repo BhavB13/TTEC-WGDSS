@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Hashable
 from functools import lru_cache
 from datetime import datetime
 import math
@@ -139,76 +140,44 @@ class FrozenSnapshotModelService:
             warnings=warnings,
         )
 
-    def predict(
-        self,
-        model_inputs: list[dict[str, object]],
-    ) -> tuple[FrozenModelMetadata, list[ExperimentalForecastPoint]]:
-        metadata = self.metadata()
-        if metadata.status != "READY":
-            return metadata, []
-        artifact = self._load()
-        feature_names = list(artifact.get("feature_names") or [])
-        fill_values = dict(artifact.get("fill_values") or {})
-        horizon_models = artifact.get("horizon_models") or {}
-        forecasts: list[ExperimentalForecastPoint] = []
-        for model_input in model_inputs:
-            horizon = int(model_input["horizon_hours"])
-            entry = horizon_models.get(horizon) or horizon_models.get(str(horizon))
-            if not entry:
-                metadata.warnings.append(f"No fitted model for +{horizon}h")
-                continue
-            estimator = entry.get("pipeline") if isinstance(entry, dict) else entry
-            if estimator is None or not hasattr(estimator, "predict"):
-                metadata.warnings.append(f"Invalid fitted model for +{horizon}h")
-                continue
-            features = model_input.get("features")
-            if not isinstance(features, dict):
-                continue
-            vector = [
-                float(features.get(name, fill_values.get(name, 0.0)))
-                for name in feature_names
-            ]
-            # Deliberately call predict only. No fit, partial_fit, fit_transform,
-            # or scaler mutation is permitted in this experiment.
-            prediction = float(estimator.predict([vector])[0])
-            sigma = float(
-                entry.get("residual_std_mw", 0.0)
-                if isinstance(entry, dict)
-                else 0.0
-            )
-            forecasts.append(
-                ExperimentalForecastPoint(
-                    horizon_hours=horizon,
-                    forecast_timestamp=model_input["forecast_timestamp"],
-                    forecast_demand_mw=round(prediction, 2),
-                    uncertainty_mw=round(sigma, 2),
-                    lower_bound_mw=round(prediction - 1.645 * sigma, 2),
-                    upper_bound_mw=round(prediction + 1.645 * sigma, 2),
-                    model_name=metadata.model_name or "Frozen model",
-                    model_version=metadata.model_version or "unknown",
-                    status="MODEL_INFERENCE",
-                    input_quality=str(model_input.get("input_quality", "UNKNOWN")),
-                    reasons=["Frozen estimator inference; preprocessing was not refit"],
-                )
-            )
-        return metadata, forecasts
-
     def predict_rows(
         self,
         inference_rows: dict[int, ForecastTrainingRow],
     ) -> tuple[FrozenModelMetadata, list[ExperimentalForecastPoint]]:
         """Run canonical-row inference without fitting or mutating preprocessing."""
 
+        metadata, forecasts_by_horizon = self.predict_row_batches(inference_rows)
+        return metadata, [
+            forecasts_by_horizon[horizon]
+            for horizon in sorted(forecasts_by_horizon)
+        ]
+
+    def predict_row_batches(
+        self,
+        inference_rows: dict[Hashable, ForecastTrainingRow],
+    ) -> tuple[
+        FrozenModelMetadata,
+        dict[Hashable, ExperimentalForecastPoint],
+    ]:
+        """Vectorize frozen inference across independent as-of feature rows."""
+
         metadata = self.metadata()
         if metadata.status != "READY":
-            return metadata, []
+            return metadata, {}
         artifact = self._load()
         if artifact.get("schema_version") != ARTIFACT_SCHEMA_V2:
             metadata.warnings.append("Canonical row inference requires v2 artifact")
-            return metadata, []
+            return metadata, {}
         horizon_models = artifact.get("horizon_models") or {}
-        forecasts: list[ExperimentalForecastPoint] = []
-        for horizon, row in sorted(inference_rows.items()):
+        grouped: dict[
+            int,
+            list[tuple[Hashable, ForecastTrainingRow]],
+        ] = {}
+        for key, row in inference_rows.items():
+            grouped.setdefault(int(row.horizon_hours), []).append((key, row))
+
+        forecasts: dict[Hashable, ExperimentalForecastPoint] = {}
+        for horizon, keyed_rows in sorted(grouped.items()):
             entry = horizon_models.get(horizon) or horizon_models.get(str(horizon))
             if not isinstance(entry, dict):
                 metadata.warnings.append(f"No fitted model for +{horizon}h")
@@ -220,28 +189,14 @@ class FrozenSnapshotModelService:
             if estimator is None or transform is None or candidate is None:
                 metadata.warnings.append(f"Incomplete fitted state for +{horizon}h")
                 continue
-            vector = [_feature_vector(row, transform)]
+            vectors = [
+                _feature_vector(row, transform)
+                for _, row in keyed_rows
+            ]
             scaler = entry.get("scaler")
             if scaler is not None:
-                vector = scaler.transform(vector)
-            prediction = float(estimator.predict(vector)[0])
-            if candidate.target_mode == "load_state_residual":
-                prediction += _load_state_anchor(row)
-            if candidate.similarity_weight > 0:
-                similarity = similar_period_forecast(
-                    training_rows,
-                    row,
-                    extra_holiday_dates=settings.FORECAST_EXTRA_HOLIDAY_DATES,
-                ).forecast_mw
-                if similarity is not None:
-                    prediction = (
-                        (1.0 - candidate.similarity_weight) * prediction
-                        + candidate.similarity_weight * similarity
-                    )
-            prediction = max(
-                0.0,
-                prediction + float(entry.get("validation_bias_mw", 0.0)),
-            )
+                vectors = scaler.transform(vectors)
+            raw_predictions = estimator.predict(vectors)
             sigma = max(0.0, float(entry.get("residual_std_mw", 0.0)))
             holdout_metrics = entry.get("holdout_metrics")
             holdout_metrics = (
@@ -251,8 +206,30 @@ class FrozenSnapshotModelService:
             selection_evidence = (
                 selection_evidence if isinstance(selection_evidence, dict) else {}
             )
-            forecasts.append(
-                ExperimentalForecastPoint(
+            for (key, row), raw_prediction in zip(
+                keyed_rows,
+                raw_predictions,
+                strict=True,
+            ):
+                prediction = float(raw_prediction)
+                if candidate.target_mode == "load_state_residual":
+                    prediction += _load_state_anchor(row)
+                if candidate.similarity_weight > 0:
+                    similarity = similar_period_forecast(
+                        training_rows,
+                        row,
+                        extra_holiday_dates=settings.FORECAST_EXTRA_HOLIDAY_DATES,
+                    ).forecast_mw
+                    if similarity is not None:
+                        prediction = (
+                            (1.0 - candidate.similarity_weight) * prediction
+                            + candidate.similarity_weight * similarity
+                        )
+                prediction = max(
+                    0.0,
+                    prediction + float(entry.get("validation_bias_mw", 0.0)),
+                )
+                forecasts[key] = ExperimentalForecastPoint(
                     horizon_hours=horizon,
                     forecast_timestamp=row.target_timestamp,
                     forecast_demand_mw=round(prediction, 2),
@@ -277,7 +254,6 @@ class FrozenSnapshotModelService:
                         "No fit or preprocessing mutation during inference",
                     ],
                 )
-            )
         return metadata, forecasts
 
     def _load(self) -> dict[str, Any]:

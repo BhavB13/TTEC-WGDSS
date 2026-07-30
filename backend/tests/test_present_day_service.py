@@ -69,10 +69,10 @@ def test_training_builder_excludes_june_features_and_targets(tmp_path):
     assert all(row.target_timestamp.month == 5 for row in rows)
 
 
-def test_previous_june_day_is_available_without_changing_training_policy(tmp_path):
+def test_complete_june_day_is_available_without_changing_training_policy(tmp_path):
     session_factory = _session_factory(tmp_path)
     with session_factory() as session:
-        for hour in range(23):
+        for hour in range(24):
             session.add(_snapshot(datetime(2026, 6, 20, hour)))
         session.commit()
     service = PresentDayService(session_factory=session_factory)
@@ -85,18 +85,80 @@ def test_previous_june_day_is_available_without_changing_training_policy(tmp_pat
     assert context.selected_date == date(2026, 6, 20)
     assert context.active_date == date(2026, 6, 21)
     assert not context.is_active_day
-    assert context.record_count == 23
-    assert not context.is_complete
+    assert context.record_count == 24
+    assert context.is_complete
     assert context.notice is not None
-    assert "incomplete" in context.notice
-    assert "23 of 24" in context.notice
+    assert "completed archived observations" in context.notice
     assert context.available_start == date(2026, 6, 20)
     assert context.available_end == date(2026, 6, 20)
 
-    with pytest.raises(HTTPException, match="selected_date must be an available June date"):
+    with pytest.raises(HTTPException, match="selected_date must be a testable June SCADA date"):
         service.context(
             selected_date=date(2026, 5, 31),
             present_at=datetime(2026, 6, 21, 12),
+            present_source="test",
+        )
+
+
+def test_partial_five_tag_day_is_not_advertised_for_live_replay(tmp_path):
+    session_factory = _session_factory(tmp_path)
+    with session_factory() as session:
+        for hour in range(24):
+            session.add(_snapshot(datetime(2026, 6, 20, hour)))
+        for hour in range(23):
+            session.add(_snapshot(datetime(2026, 6, 21, hour)))
+        session.commit()
+
+    context = PresentDayService(session_factory=session_factory).context(
+        selected_date=date(2026, 6, 20),
+        present_at=datetime(2026, 6, 21, 23),
+        present_source="test",
+    )
+
+    assert context.available_dates == [date(2026, 6, 20)]
+    with pytest.raises(HTTPException, match="testable June SCADA date"):
+        PresentDayService(session_factory=session_factory).context(
+            selected_date=date(2026, 6, 21),
+            present_at=datetime(2026, 6, 21, 23),
+            present_source="test",
+        )
+
+
+def test_date_selector_excludes_demand_only_days_after_tra_archive(tmp_path):
+    session_factory = _session_factory(tmp_path)
+    with session_factory() as session:
+        for hour in range(24):
+            session.add(_snapshot(datetime(2026, 6, 26, hour)))
+            partial = _snapshot(datetime(2026, 6, 27, hour))
+            partial.available_capacity_mw = None
+            partial.online_capacity_mw = None
+            partial.reserve_margin_mw = None
+            partial.reserve_margin_percent = None
+            partial.online_spare_mw = None
+            partial.quality_status = "DEGRADED"
+            partial.missing_fields = "available_capacity_mw, online_capacity_mw"
+            partial.coverage_percent = 0.0
+            session.add(partial)
+        session.commit()
+
+    service = PresentDayService(session_factory=session_factory)
+    context = service.context(
+        selected_date=date(2026, 6, 26),
+        present_at=datetime(2026, 6, 27, 23),
+        present_source="test",
+    )
+
+    assert context.available_dates == [date(2026, 6, 26)]
+    assert context.available_start == date(2026, 6, 26)
+    assert context.available_end == date(2026, 6, 26)
+    assert context.is_complete
+    with pytest.raises(
+        HTTPException,
+        match="lack quality-accepted demand, temperature, spin, TA, or TRA",
+    ):
+        service.context(
+            selected_date=date(2026, 6, 27),
+            present_at=datetime(2026, 6, 27, 23),
             present_source="test",
         )
 

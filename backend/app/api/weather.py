@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query
 
 from app.core.config import settings
 from app.schemas.forecast import ForecastResponse
@@ -19,10 +19,14 @@ async def get_current_weather(
     longitude: float = Query(default=settings.DEFAULT_LONGITUDE, ge=-180, le=180),
 ) -> CurrentWeatherResponse:
 
-    weather = await weather_service.get_current_weather(
-        latitude=latitude,
-        longitude=longitude,
-    )
+    try:
+        weather = await weather_service.get_current_weather(
+            latitude=latitude,
+            longitude=longitude,
+        )
+    except RuntimeError as exc:
+        # Every configured provider failed. This is an upstream outage.
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
     return CurrentWeatherResponse(**weather)
 
@@ -37,10 +41,13 @@ async def get_forecast(
     days: int = Query(default=7, ge=1, le=14),
 ) -> list[ForecastResponse]:
 
-    forecast = await weather_service.get_forecast(
-        latitude=latitude,
-        longitude=longitude,
-        days=days,
-    )
+    try:
+        forecast = await weather_service.get_forecast(
+            latitude=latitude,
+            longitude=longitude,
+            days=days,
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
     return [ForecastResponse(**item) for item in forecast]

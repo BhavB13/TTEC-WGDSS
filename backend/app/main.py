@@ -8,6 +8,8 @@ from uuid import uuid4
 from fastapi import FastAPI
 from fastapi import Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from starlette.responses import Response
 
 from app.api.dashboard import router as dashboard_router
 from app.api.storm import router as storm_router
@@ -62,19 +64,70 @@ app = FastAPI(
     description="Weather-Based Generation Decision Support System",
     lifespan=lifespan,
 )
+# The application is never constructed in debug mode. Starlette's debug path
+# returns a traceback to the client and bypasses the unhandled-exception
+# handler below, so error responses would lose their security headers.
+
+# A wildcard origin and credentialed requests cannot be combined safely, so a
+# configured "*" disables credentials rather than being silently discarded.
+if settings.cors_allow_all_origins:
+    logger.warning(
+        "CORS_ALLOWED_ORIGINS contains '*'. Allowing all origins and disabling "
+        "credentialed cross-origin requests. Do not use this in production."
+    )
+    _cors_allow_origins = ["*"]
+    _cors_allow_credentials = False
+else:
+    _cors_allow_origins = settings.cors_origins
+    _cors_allow_credentials = True
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.cors_origins,
-    allow_credentials=True,
+    allow_origins=_cors_allow_origins,
+    allow_credentials=_cors_allow_credentials,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
 
+def _apply_response_headers(
+    response: Response,
+    request: Request,
+    request_id: str,
+) -> None:
+    """Apply correlation and security headers to any outbound response.
+
+    Shared by the logging middleware and the unhandled-exception handler so
+    that error responses carry the same headers as successful ones.
+    """
+    response.headers["X-Request-ID"] = request_id
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    if request.url.path.startswith("/api"):
+        response.headers["Cache-Control"] = "no-store"
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception) -> Response:
+    """Return a headed 500 response instead of a bare unheaded error.
+
+    Starlette re-raises after this handler runs, so server-side logging and
+    test propagation are unchanged.
+    """
+    request_id = getattr(request.state, "request_id", None) or str(uuid4())
+    response = JSONResponse(
+        status_code=500,
+        content={"detail": "Internal server error", "request_id": request_id},
+    )
+    _apply_response_headers(response, request, request_id)
+    return response
+
+
 @app.middleware("http")
 async def request_logging_middleware(request: Request, call_next):
     request_id = request.headers.get("X-Request-ID", str(uuid4()))
+    request.state.request_id = request_id
     started = perf_counter()
     try:
         response = await call_next(request)
@@ -85,12 +138,7 @@ async def request_logging_middleware(request: Request, call_next):
         )
         raise
     duration_ms = round((perf_counter() - started) * 1000, 2)
-    response.headers["X-Request-ID"] = request_id
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["X-Frame-Options"] = "DENY"
-    response.headers["Referrer-Policy"] = "no-referrer"
-    if request.url.path.startswith("/api"):
-        response.headers["Cache-Control"] = "no-store"
+    _apply_response_headers(response, request, request_id)
     logger.info(
         "Request completed",
         extra={

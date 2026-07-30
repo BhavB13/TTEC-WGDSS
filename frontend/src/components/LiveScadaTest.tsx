@@ -1,20 +1,33 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import {
-  getLiveScadaExperimentStatus,
   getLatestLiveScadaSession,
+  getLiveScadaExperimentStatus,
   runLiveScadaSession,
+  uploadLiveScadaSession,
 } from "../services/api";
-import LiveScadaSnapshotChart from "./LiveScadaSnapshotChart";
+import type {
+  LoadForecastPoint,
+  OperationalTrendPoint,
+  ReplayDashboard,
+} from "../types/dashboard";
 import type {
   LiveScadaExperimentStatus,
   LiveScadaTestSession,
+  SnapshotHourlyPoint,
 } from "../types/liveScadaExperiment";
+import ReplayLoadChart from "./ReplayLoadChart";
 
+type EvaluationMode = "LATEST_AS_LIVE" | "HOLDOUT_REPLAY";
 
 export default function LiveScadaTest() {
   const [status, setStatus] = useState<LiveScadaExperimentStatus | null>(null);
   const [session, setSession] = useState<LiveScadaTestSession | null>(null);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [useWeather, setUseWeather] = useState(true);
+  const [evaluationMode, setEvaluationMode] =
+    useState<EvaluationMode>("LATEST_AS_LIVE");
+  const [holdoutHours, setHoldoutHours] = useState(6);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -38,11 +51,20 @@ export default function LiveScadaTest() {
     }
   }
 
-  async function run() {
+  async function execute(source: "upload" | "configured") {
     setBusy(true);
     setError(null);
     try {
-      const next = await runLiveScadaSession();
+      const options = { useWeather, evaluationMode, holdoutHours };
+      const next =
+        source === "upload"
+          ? selectedFile
+            ? await uploadLiveScadaSession(selectedFile, options)
+            : null
+          : await runLiveScadaSession(options);
+      if (!next) {
+        throw new Error("Select an Excel, CSV, or ZIP snapshot first");
+      }
       setSession(next);
       setStatus(await getLiveScadaExperimentStatus());
     } catch (cause) {
@@ -52,167 +74,387 @@ export default function LiveScadaTest() {
     }
   }
 
-  const evidence = useMemo(
-    () =>
-      Object.fromEntries(
-        (session?.source.field_evidence ?? []).map((item) => [item.field, item]),
-      ),
+  const replay = useMemo(
+    () => (session ? buildExperimentReplay(session) : null),
     [session],
   );
-  const forecast =
-    session?.forecasts.length ? session.forecasts : session?.reference_forecasts ?? [];
+  const boundary =
+    session?.evaluation?.inference_boundary ??
+    session?.source.latest_valid_timestamp ??
+    null;
+  const point = session?.inference_snapshot;
+  const activeForecasts =
+    session?.forecasts.length
+      ? session.forecasts
+      : session?.reference_forecasts ?? [];
+  const peakRisk = Math.max(
+    0,
+    ...(session?.risk.flatMap((item) =>
+      item.generation_need_probability == null
+        ? []
+        : [item.generation_need_probability * 100],
+    ) ?? []),
+  );
 
   return (
-    <section className="grid h-full min-h-0 w-full min-w-0 gap-3 overflow-auto xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.5fr)]">
-      <div className="space-y-3">
-        <div className="rounded-xl border border-amber-400/35 bg-amber-500/8 p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <p className="text-xs font-bold uppercase tracking-[0.2em] text-amber-300">
-                Live SCADA Test
+    <section className="grid h-full min-h-0 w-full min-w-0 grid-rows-[auto_minmax(0,1fr)] gap-3 overflow-hidden">
+      <div className="rounded-xl border border-cyan-500/25 bg-slate-900/85 p-2.5">
+        <div className="grid min-w-0 items-start gap-2 xl:grid-cols-[minmax(18rem,0.9fr)_minmax(0,2.2fr)]">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-xs font-bold uppercase tracking-[0.2em] text-cyan-300">
+                SCADA Model Test Bench
               </p>
-              <h2 className="mt-1 text-lg font-semibold text-white">
-                Static snapshot experiment
-              </h2>
+              <Badge text="Experimental" tone="amber" />
+              <Badge text="Read only" tone="cyan" />
             </div>
+            <p className="mt-1 text-[10px] leading-snug text-slate-400">
+              {session
+                ? "Immutable import · frozen-model inference · isolated from training and June replay"
+                : "Import an immutable OSI trend export and issue a forecast with the released model. No uploaded row enters training or the normal June replay database."}
+            </p>
+          </div>
+
+          <div className="grid min-w-0 items-start gap-2 lg:grid-cols-[minmax(13rem,1fr)_auto_auto]">
+            <label className="flex min-h-11 min-w-0 cursor-pointer items-center rounded-lg border border-dashed border-slate-600 bg-slate-950/65 px-3 py-1.5 hover:border-cyan-400/60">
+              <input
+                type="file"
+                accept=".xlsx,.csv,.zip"
+                className="sr-only"
+                onChange={(event) =>
+                  setSelectedFile(event.target.files?.[0] ?? null)
+                }
+              />
+              <span className="min-w-0">
+                <span className="block text-[10px] uppercase tracking-wider text-slate-500">
+                  SCADA source
+                </span>
+                <span className="block truncate text-xs font-semibold text-slate-100">
+                  {selectedFile?.name ?? "Choose .xlsx, .csv, or .zip"}
+                </span>
+              </span>
+            </label>
             <button
               type="button"
-              onClick={() => void run()}
-              disabled={busy || !status?.configured_source}
-              className="rounded-lg border border-cyan-400/40 bg-cyan-500/15 px-4 py-2 text-xs font-semibold text-cyan-100 disabled:opacity-40"
+              onClick={() => void execute("upload")}
+              disabled={busy || !selectedFile}
+              className="min-h-11 rounded-lg border border-cyan-400/45 bg-cyan-500/15 px-4 py-1.5 text-xs font-semibold text-cyan-50 hover:bg-cyan-500/25 disabled:cursor-not-allowed disabled:opacity-40"
             >
-              {busy ? "Processing..." : "Run snapshot"}
+              {busy ? "Processing..." : "Import & forecast"}
             </button>
+            {status?.configured_source ? (
+              <button
+                type="button"
+                onClick={() => void execute("configured")}
+                disabled={busy}
+                className="min-h-11 rounded-lg border border-slate-600 bg-slate-800/70 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-cyan-400/45 disabled:opacity-40"
+              >
+                Run configured source
+              </button>
+            ) : null}
           </div>
-          <p className="mt-3 text-sm text-amber-100">
-            EXPERIMENTAL, READ-ONLY DECISION SUPPORT. This is not a live SCADA
-            stream and cannot issue control commands.
-          </p>
-          <p className="mt-2 break-all text-xs text-slate-400">
-            {status?.message ?? "Checking configuration..."}
-          </p>
-          {error ? <p className="mt-2 text-sm text-rose-300">{error}</p> : null}
         </div>
 
-        {session ? (
-          <>
-            <Panel title="Snapshot provenance">
-              <Row label="Source" value={session.source.source_filename} />
-              <Row
-                label="Available through"
-                value={formatTime(session.source.latest_valid_timestamp)}
-              />
-              <Row label="Weather fetched" value={formatTime(session.weather.fetched_at)} />
-              <Row
-                label="Freshness"
-                value={`${session.processing_metadata.freshness_status ?? "STATIC"} · ${formatAge(session.processing_metadata.snapshot_age_seconds)}`}
-              />
-              <Row
-                label="Model"
-                value={`${session.model.model_version ?? "Unavailable"} · ${session.model.status}`}
-              />
-              <Row
-                label="Records"
-                value={`${session.source.cleaned_record_count}/${session.source.raw_record_count} accepted`}
-              />
-              <Row
-                label="Source hash"
-                value={session.source.source_file_hash.slice(0, 16)}
-              />
-            </Panel>
-            <Panel title="Data quality">
-              <Row label="Malformed" value={String(session.source.malformed_record_count)} />
-              <Row label="Duplicates" value={String(session.source.duplicate_record_count)} />
-              <Row label="Future records" value={String(session.source.future_record_count)} />
-              <Row
-                label="Missing"
-                value={session.source.missing_required_variables.join(", ") || "None"}
-              />
-            </Panel>
-          </>
-        ) : null}
+        <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-slate-800 pt-2">
+          <div className="flex rounded-lg border border-slate-700 bg-slate-950/70 p-1">
+            <ModeButton
+              active={evaluationMode === "LATEST_AS_LIVE"}
+              onClick={() => setEvaluationMode("LATEST_AS_LIVE")}
+            >
+              Latest as live
+            </ModeButton>
+            <ModeButton
+              active={evaluationMode === "HOLDOUT_REPLAY"}
+              onClick={() => setEvaluationMode("HOLDOUT_REPLAY")}
+            >
+              Accuracy holdout
+            </ModeButton>
+          </div>
+          {evaluationMode === "HOLDOUT_REPLAY" ? (
+            <label className="flex items-center gap-2 text-xs text-slate-300">
+              Hold out
+              <select
+                value={holdoutHours}
+                onChange={(event) => setHoldoutHours(Number(event.target.value))}
+                className="rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-slate-100"
+              >
+                {[3, 6, 12].map((hours) => (
+                  <option key={hours} value={hours}>
+                    {hours} hours
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
+          <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-300">
+            <input
+              type="checkbox"
+              checked={useWeather}
+              onChange={(event) => setUseWeather(event.target.checked)}
+              className="h-4 w-4 accent-cyan-400"
+            />
+            Include weighted Trinidad weather when time-aligned
+          </label>
+          <span className="ml-auto text-[10px] text-slate-500">
+            50 MB maximum · source archived by SHA-256
+          </span>
+        </div>
+        {error ? <p className="mt-2 text-xs text-rose-300">{error}</p> : null}
       </div>
 
-      <div className="space-y-3">
-        {session ? (
-          <>
-            <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-5">
-              <Metric label="Demand" evidence={evidence.current_demand_mw} />
-              <Metric label="TRA" evidence={evidence.generation_tra_mw} />
-              <Metric label="Corrected spin" evidence={evidence.spinning_reserve_mw} />
-              <Metric label="TA / available" evidence={evidence.available_capacity_ta_mw} />
-              <Metric label="SCADA temperature" evidence={evidence.temperature_c} />
-            </div>
-            <LiveScadaSnapshotChart
-              observed={session.source.hourly_series}
-              forecast={forecast}
-              boundary={session.source.latest_valid_timestamp}
-              isModelForecast={session.forecasts.length > 0}
+      {session && replay ? (
+        <div className="grid min-h-0 min-w-0 gap-2 overflow-auto xl:grid-rows-[auto_minmax(15rem,1fr)_auto]">
+          <div className="grid gap-2 sm:grid-cols-3 xl:grid-cols-7">
+            <Metric label="Demand" value={point?.demand_mw} unit="MW" />
+            <Metric label="Generation (TRA)" value={point?.generation_tra_mw} unit="MW" />
+            <Metric label="System spin" value={point?.spinning_reserve_mw} unit="MW" />
+            <Metric label="Available (TA)" value={point?.available_capacity_ta_mw} unit="MW" />
+            <Metric label="SCADA temp" value={point?.temperature_c} unit="°C" />
+            <Metric label="Peak generation need" value={peakRisk} unit="%" />
+            <Metric
+              label="Accuracy MAE"
+              value={session.accuracy.mae_mw}
+              unit="MW"
+              fallback={session.accuracy.status}
             />
-            <Panel title="Observed / forecast boundary">
-              <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
-                <Badge text={`Observed through ${formatTime(session.source.latest_valid_timestamp)}`} />
-                <Badge text={`Weather: ${session.weather.post_boundary_weather_source ?? "unavailable"}`} />
-                <Badge text={session.forecasts.length ? "Frozen model inference" : "Reference only"} />
+          </div>
+
+          <ReplayLoadChart
+            replay={replay}
+            compact
+            boundaryTimestamp={boundary}
+            eyebrow="Imported SCADA Forecast"
+            heading="Observed demand, frozen-model outlook, and generation (TRA)"
+            metadata={`${session.model.model_version ?? "Model unavailable"} · ${session.evaluation?.label ?? "Imported snapshot"} · ${session.weather.applied_to_model ? "weighted weather applied" : "SCADA-only features"}`}
+            generationLabel="Generation (TRA)"
+          />
+
+          <div className="grid min-w-0 gap-3 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)_minmax(0,1fr)]">
+            <Panel title="Forecast accuracy">
+              <div className="grid grid-cols-3 gap-2">
+                <SmallMetric label="MAE" value={formatMetric(session.accuracy.mae_mw, " MW")} />
+                <SmallMetric label="RMSE" value={formatMetric(session.accuracy.rmse_mw, " MW")} />
+                <SmallMetric label="MAPE" value={formatMetric(session.accuracy.mape_percent, "%")} />
               </div>
-              <div className="grid gap-2 md:grid-cols-3">
-                {forecast.map((point) => {
-                  const risk = session.risk.find(
-                    (item) => item.horizon_hours === point.horizon_hours,
-                  );
-                  return (
-                    <div
-                      key={point.horizon_hours}
-                      className="rounded-lg border border-slate-700 bg-slate-950/65 p-3"
-                    >
-                      <p className="text-xs uppercase tracking-wider text-slate-400">
-                        +{point.horizon_hours} hour
-                      </p>
-                      <p className="mt-2 text-2xl font-semibold text-cyan-100">
-                        {point.forecast_demand_mw.toFixed(1)} MW
-                      </p>
-                      <p className="mt-1 text-xs text-slate-400">
-                        {formatTime(point.forecast_timestamp)}
-                      </p>
-                      <p className="mt-2 text-xs text-amber-200">
-                        Generation need:{" "}
-                        {risk?.generation_need_probability == null
-                          ? "Unavailable"
-                          : `${(risk.generation_need_probability * 100).toFixed(1)}%`}
+              <p className="mt-2 text-xs leading-relaxed text-slate-400">
+                {session.accuracy.message}
+              </p>
+              {session.accuracy.points.length ? (
+                <div className="mt-2 grid grid-cols-3 gap-1 sm:grid-cols-6">
+                  {session.accuracy.points.map((item) => (
+                    <div key={item.horizon_hours} className="rounded-md bg-slate-950/70 p-2 text-center">
+                      <p className="text-[9px] uppercase text-slate-500">+{item.horizon_hours}h</p>
+                      <p className="text-xs font-semibold text-white">
+                        {item.error_mw >= 0 ? "+" : ""}{item.error_mw.toFixed(1)} MW
                       </p>
                     </div>
-                  );
-                })}
-              </div>
+                  ))}
+                </div>
+              ) : null}
             </Panel>
-            <Panel title="Validation and interpretation">
-              <ul className="space-y-2 text-sm text-slate-300">
-                {session.validation_warnings.map((warning) => (
-                  <li key={warning} className="rounded-lg bg-slate-950/55 px-3 py-2">
-                    {warning}
-                  </li>
-                ))}
+
+            <Panel title="Run provenance">
+              <Row label="Mode" value={session.evaluation?.label ?? "Legacy session"} />
+              <Row label="Source" value={session.source.source_filename} />
+              <Row label="Available through" value={formatTime(session.source.latest_valid_timestamp)} />
+              <Row label="Forecast issued at" value={formatTime(boundary)} />
+              <Row
+                label="Weather"
+                value={
+                  session.weather.applied_to_model
+                    ? "Applied · time aligned"
+                    : session.weather.requested
+                      ? `Not applied · ${humanize(session.weather.alignment_status)}`
+                      : "Disabled"
+                }
+              />
+              <Row
+                label="Accepted rows"
+                value={`${session.source.cleaned_record_count}/${session.source.raw_record_count}`}
+              />
+            </Panel>
+
+            <Panel title="Model reasoning">
+              <ul className="space-y-1.5 text-xs leading-relaxed text-slate-300">
+                <li className="rounded-md bg-slate-950/60 px-2.5 py-2">
+                  Frozen October–May model; no fitting or scaler changes occurred.
+                </li>
+                <li className="rounded-md bg-slate-950/60 px-2.5 py-2">
+                  Demand lags, moving averages, rates, SCADA temperature, TRA, TA,
+                  and system spin are built only from rows available at issue time.
+                </li>
+                <li className="rounded-md bg-slate-950/60 px-2.5 py-2">
+                  {session.weather.applied_to_model
+                    ? `${session.weather.aggregation_label ?? "Weighted Trinidad weather"} contributes humidity, rain, cloud, wind, and forecast conditions.`
+                    : "Weather was not admitted to this issue; frozen missing-value handling was used."}
+                </li>
+                <li className="rounded-md bg-slate-950/60 px-2.5 py-2">
+                  {activeForecasts.length
+                    ? `${activeForecasts.length} direct hourly horizons were issued.`
+                    : "No released-model forecast was available; values are reference-only."}
+                </li>
               </ul>
-              <p className="mt-3 text-xs text-slate-500">
-                A static snapshot tests model behavior, not forecast accuracy.
-                Later actual SCADA values are required for comparison.
-              </p>
             </Panel>
-          </>
-        ) : (
-          <div className="flex h-full min-h-64 items-center justify-center rounded-xl border border-slate-800 bg-slate-900/50 p-8 text-center text-slate-400">
-            {busy ? "Loading experiment..." : "Configure the source and run a snapshot session."}
           </div>
-        )}
-      </div>
+        </div>
+      ) : (
+        <div className="flex min-h-0 items-center justify-center rounded-xl border border-slate-800 bg-slate-900/50 p-8 text-center">
+          <div>
+            <p className="font-semibold text-slate-200">
+              {busy ? "Loading SCADA test bench..." : "No imported test session"}
+            </p>
+            <p className="mt-2 text-sm text-slate-500">
+              Choose a trend-export file to test the frozen load model.
+            </p>
+          </div>
+        </div>
+      )}
     </section>
   );
 }
 
+function buildExperimentReplay(session: LiveScadaTestSession): ReplayDashboard {
+  const boundary = new Date(
+    session.evaluation?.inference_boundary ??
+      session.source.latest_valid_timestamp ??
+      session.created_at,
+  ).getTime();
+  const start = boundary - 17 * 60 * 60 * 1000;
+  const end = boundary + 6 * 60 * 60 * 1000;
+  const observed = session.source.hourly_series.filter((point) => {
+    const timestamp = new Date(point.timestamp).getTime();
+    return timestamp >= start && timestamp <= end;
+  });
+  const forecastSource =
+    session.forecasts.length ? session.forecasts : session.reference_forecasts;
+  const forecastByTime = new Map(
+    forecastSource.map((point) => [
+      new Date(point.forecast_timestamp).getTime(),
+      point,
+    ]),
+  );
+  const observedByTime = new Map(
+    observed.map((point) => [new Date(point.timestamp).getTime(), point]),
+  );
+  const timestamps = Array.from(
+    new Set([...observedByTime.keys(), ...forecastByTime.keys()]),
+  ).sort((left, right) => left - right);
+  const issueDemand =
+    session.inference_snapshot?.demand_mw ??
+    observed.at(-1)?.demand_mw ??
+    0;
+  const observedDemands = observed.flatMap((point) =>
+    point.demand_mw == null ? [] : [point.demand_mw],
+  );
+  const observedAverage =
+    observedDemands.length > 0
+      ? observedDemands.reduce((sum, value) => sum + value, 0) /
+        observedDemands.length
+      : issueDemand;
+  const weatherForecastByTime = new Map(
+    session.weather.forecast.flatMap((item) => {
+      const raw = item.forecast_timestamp ?? item.timestamp;
+      if (typeof raw !== "string") return [];
+      const timestamp = new Date(raw).getTime();
+      return Number.isFinite(timestamp) ? [[timestamp, item] as const] : [];
+    }),
+  );
+
+  const loadPoints: LoadForecastPoint[] = timestamps.map((timestamp) => {
+    const actual = observedByTime.get(timestamp);
+    const forecast = forecastByTime.get(timestamp);
+    const forecastWeather = weatherForecastByTime.get(timestamp);
+    return {
+      timestamp: new Date(timestamp).toISOString(),
+      forecast_demand_mw:
+        forecast?.forecast_demand_mw ?? actual?.demand_mw ?? issueDemand,
+      historical_average_mw: observedAverage,
+      actual_demand_mw: actual?.demand_mw ?? null,
+      actual_temperature_c: actual?.temperature_c ?? null,
+      forecast_temperature_c: numberValue(
+        forecastWeather?.temperature_c,
+      ),
+      uncertainty_mw: forecast?.uncertainty_mw ?? 0,
+      weather_impact_mw: 0,
+      weather_confidence: session.weather.applied_to_model ? 1 : 0,
+      weather_source_count: session.weather.provider_names.length,
+    };
+  });
+  const operationalHistory: OperationalTrendPoint[] = observed.map((item) => ({
+    timestamp: item.timestamp,
+    demand_mw: item.demand_mw ?? 0,
+    generation_mw: item.generation_tra_mw ?? 0,
+    spinning_reserve_mw: item.spinning_reserve_mw ?? 0,
+    available_capacity_mw: item.available_capacity_ta_mw ?? 0,
+    reserve_margin_percent:
+      item.demand_mw && item.available_capacity_ta_mw
+        ? ((item.available_capacity_ta_mw - item.demand_mw) / item.demand_mw) *
+          100
+        : 0,
+    temperature_c: item.temperature_c ?? 0,
+    rainfall_mm_hr: 0,
+    data_phase: "REPLAY_REVEALED",
+  }));
+  const peak = Math.max(
+    issueDemand,
+    ...forecastSource.map((point) => point.forecast_demand_mw),
+  );
+  return {
+    status: {
+      mode: "live_read_only",
+      dataset_label: session.evaluation?.label ?? "Imported SCADA snapshot",
+      dataset_start: session.source.available_start ?? session.created_at,
+      dataset_end: session.source.available_end ?? session.created_at,
+      replay_start: session.source.available_start ?? session.created_at,
+      replay_end: session.source.available_end ?? session.created_at,
+      cursor_at:
+        session.evaluation?.inference_boundary ??
+        session.source.latest_valid_timestamp ??
+        session.created_at,
+      is_playing: false,
+      step_minutes: 60,
+      speed_multiplier: 0,
+      progress_percent: 100,
+      revealed_records: observed.length,
+      total_replay_records: session.source.hourly_series.length,
+      source: session.source.source_filename,
+      clock_aligned: true,
+    },
+    operational_history: operationalHistory,
+    full_day_load_forecast: loadPoints,
+    monthly_history: [],
+    summary: {
+      historical_months: 0,
+      historical_record_count: session.source.cleaned_record_count,
+      historical_average_demand_mw: observedAverage,
+      historical_peak_demand_mw: Math.max(0, ...observedDemands),
+      replay_month_label: "Imported snapshot",
+      current_day_peak_forecast_mw: peak,
+      forecast_model:
+        session.model.model_name ?? "Persistence reference",
+      forecast_mode: session.evaluation?.label ?? "Imported snapshot",
+      forecast_mae_mw:
+        session.accuracy.mae_mw ??
+        forecastSource[0]?.validation_mae_mw ??
+        0,
+      baseline_mae_mw: 0,
+      residual_std_mw:
+        forecastSource[0]?.validation_residual_std_mw ??
+        forecastSource[0]?.uncertainty_mw ??
+        0,
+      training_rows: session.model.training_row_count ?? 0,
+      forecast_trained_through: session.model.training_end_at ?? null,
+      weather_features: session.weather.applied_to_model
+        ? ["weighted Trinidad weather"]
+        : [],
+    },
+  };
+}
+
 function Panel({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <div className="rounded-xl border border-slate-800 bg-slate-900/65 p-4">
-      <h3 className="mb-3 text-xs font-bold uppercase tracking-[0.18em] text-cyan-300">
+    <div className="min-w-0 rounded-xl border border-slate-800 bg-slate-900/65 p-3">
+      <h3 className="mb-2 text-[11px] font-bold uppercase tracking-[0.18em] text-cyan-300">
         {title}
       </h3>
       {children}
@@ -222,7 +464,7 @@ function Panel({ title, children }: { title: string; children: ReactNode }) {
 
 function Row({ label, value }: { label: string; value: string }) {
   return (
-    <div className="grid grid-cols-[8rem_minmax(0,1fr)] gap-2 border-b border-slate-800 py-2 text-sm last:border-0">
+    <div className="grid grid-cols-[7rem_minmax(0,1fr)] gap-2 border-b border-slate-800 py-1.5 text-xs last:border-0">
       <span className="text-slate-500">{label}</span>
       <span className="min-w-0 break-words text-right text-slate-200">{value}</span>
     </div>
@@ -231,29 +473,73 @@ function Row({ label, value }: { label: string; value: string }) {
 
 function Metric({
   label,
-  evidence,
+  value,
+  unit,
+  fallback = "Unavailable",
 }: {
   label: string;
-  evidence?: { cleaned_value?: number | null; engineering_unit?: string | null; status: string };
+  value?: number | null;
+  unit: string;
+  fallback?: string;
 }) {
   return (
-    <div className="min-w-0 rounded-xl border border-slate-800 bg-slate-900/65 p-3 text-center">
-      <p className="text-[10px] uppercase tracking-wider text-slate-400">{label}</p>
-      <p className="mt-2 text-lg font-semibold text-white">
-        {evidence?.cleaned_value == null
-          ? "Unavailable"
-          : `${evidence.cleaned_value.toFixed(1)} ${evidence.engineering_unit ?? ""}`}
+    <div className="min-w-0 rounded-xl border border-slate-800 bg-slate-900/70 p-2.5 text-center">
+      <p className="text-[9px] uppercase tracking-wider text-slate-500">{label}</p>
+      <p className="mt-1 truncate text-base font-semibold text-white">
+        {value == null ? fallback : `${value.toFixed(1)} ${unit}`}
       </p>
-      <p className="mt-1 text-[10px] text-slate-500">{evidence?.status ?? "MISSING"}</p>
     </div>
   );
 }
 
-function Badge({ text }: { text: string }) {
+function SmallMetric({ label, value }: { label: string; value: string }) {
   return (
-    <span className="rounded-full border border-cyan-400/25 bg-cyan-500/10 px-3 py-1 text-cyan-100">
+    <div className="rounded-lg border border-slate-800 bg-slate-950/65 p-2 text-center">
+      <p className="text-[9px] uppercase tracking-wider text-slate-500">{label}</p>
+      <p className="mt-1 text-sm font-semibold text-white">{value}</p>
+    </div>
+  );
+}
+
+function Badge({
+  text,
+  tone,
+}: {
+  text: string;
+  tone: "amber" | "cyan";
+}) {
+  const classes =
+    tone === "amber"
+      ? "border-amber-400/35 bg-amber-500/10 text-amber-200"
+      : "border-cyan-400/30 bg-cyan-500/10 text-cyan-100";
+  return (
+    <span className={`rounded-full border px-2 py-0.5 text-[9px] font-bold uppercase ${classes}`}>
       {text}
     </span>
+  );
+}
+
+function ModeButton({
+  active,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`rounded-md px-3 py-1.5 text-[11px] font-semibold ${
+        active
+          ? "bg-cyan-500/20 text-cyan-50 shadow-inner shadow-cyan-400/10"
+          : "text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+      }`}
+    >
+      {children}
+    </button>
   );
 }
 
@@ -266,9 +552,14 @@ function formatTime(value?: string | null): string {
   }).format(new Date(value));
 }
 
-function formatAge(value?: number): string {
-  if (value == null) return "Unknown age";
-  const hours = Math.floor(value / 3600);
-  const minutes = Math.floor((value % 3600) / 60);
-  return `${hours}h ${minutes}m old`;
+function formatMetric(value: number | null | undefined, suffix: string): string {
+  return value == null ? "Pending" : `${value.toFixed(1)}${suffix}`;
+}
+
+function humanize(value: string): string {
+  return value.toLowerCase().replace(/_/g, " ");
+}
+
+function numberValue(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
 }

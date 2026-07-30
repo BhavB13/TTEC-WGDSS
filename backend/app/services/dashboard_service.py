@@ -526,8 +526,14 @@ class DashboardService:
                     else grid_response.timestamp
                 ),
                 forecast_issue_time=(
-                    model_status.trained_through
-                    if model_status is not None
+                    grid_response.received_at
+                    if data_mode == "BATCH_SCADA_EXPORT"
+                    and model_status is not None
+                    and model_status.mode == "FROZEN_MODEL_INFERENCE"
+                    else scada_status.latest_snapshot
+                    if data_mode == "HISTORICAL_REPLAY"
+                    and scada_status is not None
+                    and model_status is not None
                     and model_status.mode == "FROZEN_MODEL_INFERENCE"
                     else model_status.generated_at
                     if model_status is not None

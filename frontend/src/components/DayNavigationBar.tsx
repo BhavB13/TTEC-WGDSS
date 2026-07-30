@@ -1,11 +1,13 @@
 import { useMemo, useState } from "react";
 
-import { useDashboardTime } from "../context/DashboardTimeContext";
 import type { DashboardTimeContext } from "../types/dashboard";
 
 export default function DayNavigationBar({
   context,
   provenance,
+  busy = false,
+  onSelectDate,
+  onReturnToLatest,
 }: {
   context: DashboardTimeContext | null;
   provenance: {
@@ -21,21 +23,40 @@ export default function DayNavigationBar({
     status: string;
     advisory_only: boolean;
   } | null;
+  busy?: boolean;
+  onSelectDate: (selectedDate: string) => Promise<void>;
+  onReturnToLatest: () => Promise<void>;
 }) {
-  const view = useDashboardTime();
   const [dateError, setDateError] = useState("");
   const dates = context?.available_dates ?? [];
   const available = useMemo(() => new Set(dates), [dates]);
   const min = context?.available_start ?? "2026-06-01";
   const max = context?.available_end ?? context?.active_date ?? "2026-06-30";
-  const selected = context?.selected_date ?? view.selectedDate ?? max;
+  const selected = context?.selected_date ?? max;
   const selectedIndex = dates.indexOf(selected);
+  const isLatest = selected === max;
+
+  const chooseDate = async (candidate: string) => {
+    if (!available.has(candidate)) {
+      setDateError(
+        "That date does not contain a complete five-tag SCADA replay day.",
+      );
+      return;
+    }
+    setDateError("");
+    try {
+      await onSelectDate(candidate);
+    } catch (cause) {
+      setDateError(
+        cause instanceof Error ? cause.message : "Unable to seek replay date.",
+      );
+    }
+  };
 
   const moveDay = (offset: number) => {
     const candidate = dates[selectedIndex + offset];
     if (!candidate) return;
-    setDateError("");
-    view.setSelectedDate(candidate);
+    void chooseDate(candidate);
   };
 
   return (
@@ -44,7 +65,7 @@ export default function DayNavigationBar({
         <button
           type="button"
           onClick={() => moveDay(-1)}
-          disabled={selectedIndex <= 0}
+          disabled={busy || selectedIndex <= 0}
           aria-label="Previous available day"
         >
           ‹
@@ -56,42 +77,47 @@ export default function DayNavigationBar({
             min={min}
             max={max}
             value={selected}
+            disabled={busy}
             onChange={(event) => {
-              const candidate = event.target.value;
-              if (!available.has(candidate)) {
-                setDateError("That date is unavailable in the June replay.");
-                return;
-              }
-              setDateError("");
-              view.setSelectedDate(candidate);
+              void chooseDate(event.target.value);
             }}
           />
         </label>
         <button
           type="button"
           onClick={() => moveDay(1)}
-          disabled={selectedIndex < 0 || selectedIndex >= dates.length - 1}
+          disabled={
+            busy
+            || selectedIndex < 0
+            || selectedIndex >= dates.length - 1
+          }
           aria-label="Next available day"
         >
           ›
         </button>
         <button
           type="button"
-          disabled={context?.is_active_day ?? true}
+          disabled={busy || isLatest}
           onClick={() => {
             setDateError("");
-            view.resetToActiveDay();
+            void onReturnToLatest().catch((cause) => {
+              setDateError(
+                cause instanceof Error
+                  ? cause.message
+                  : "Unable to return to the latest replay interval.",
+              );
+            });
           }}
         >
-          Return to Active Day
+          Return to Latest SCADA
         </button>
       </div>
 
-      <div className={`mode-evidence ${context?.is_active_day ? "present" : "replay-day"}`}>
+      <div className={`mode-evidence ${isLatest ? "present" : "replay-day"}`}>
         <strong>
-          {context?.is_active_day
-            ? "ACTIVE · SIMULATED PRESENT"
-            : "PREVIOUS DAY · JUNE REPLAY"}
+          {isLatest
+            ? "LATEST · SIMULATED-LIVE REPLAY"
+            : "HISTORICAL · AS-OF LIVE REPLAY"}
         </strong>
         <span>{context?.selected_date ?? "Resolving date"}</span>
         <span>{context ? `${context.granularity} · ${context.record_count} records` : "Resolving records"}</span>

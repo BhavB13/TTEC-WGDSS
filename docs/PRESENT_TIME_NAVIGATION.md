@@ -1,5 +1,10 @@
 # Present Timeline and June Day Navigation
 
+> **Superseded in part.** This document describes `DashboardTimeProvider` and `frontend/src/context/DashboardTimeContext.tsx`, which was removed on 2026-07-29. See
+> `docs/FrontendGuide.md` for the current description and
+> `docs/CodeReviewFindingsAndFixes.md` for the reason.
+> Retained as a historical reference.
+
 ## Purpose
 
 WGDSS exposes one operational view: **Present**. In the current prototype,

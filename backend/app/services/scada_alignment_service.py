@@ -402,6 +402,10 @@ def _evaluate_series(
                 mape_percent=round(mape, 4),
             )
         )
+    if not horizon_metrics:
+        # A sparse holdout tail can leave every horizon unscored. Report the
+        # method as unscored rather than raising StatisticsError on mean().
+        return AlignmentMethodMetrics(method, len(series), 0.0, 0.0, ())
     return AlignmentMethodMetrics(
         method=method,
         hourly_values=len(series),

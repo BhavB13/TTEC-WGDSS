@@ -1,5 +1,10 @@
 # Configuration Reference
 
+> **Superseded in part.** This document describes the `DEBUG` setting, which was removed on 2026-07-29. See
+> `docs/ConfigurationReference.md` for the current description and
+> `docs/CodeReviewFindingsAndFixes.md` for the reason.
+> Retained as a historical reference.
+
 ## Loading Rules
 
 Backend configuration is defined by `backend/app/core/config.py` using

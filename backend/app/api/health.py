@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime, timezone
 
 from fastapi import APIRouter
@@ -36,8 +37,12 @@ class HealthResponse(BaseModel):
 router = APIRouter()
 
 
-@router.get("/health", response_model=HealthResponse)
-async def health_check() -> HealthResponse:
+def _probe_database() -> tuple[ComponentHealth, ComponentHealth]:
+    """Run the blocking database health probe.
+
+    Called through ``asyncio.to_thread`` so a slow or lock-contended database
+    cannot stall the event loop for every other in-flight request.
+    """
     database = ComponentHealth(status="healthy", detail="Database connection available")
     calibration = ComponentHealth(status="not_loaded", detail="No calibration profiles loaded")
 
@@ -57,6 +62,12 @@ async def health_check() -> HealthResponse:
             status="unknown",
             detail="Calibration status unavailable while database is offline",
         )
+    return database, calibration
+
+
+@router.get("/health", response_model=HealthResponse)
+async def health_check() -> HealthResponse:
+    database, calibration = await asyncio.to_thread(_probe_database)
 
     fallback_detail = (
         "WeatherAPI configured"

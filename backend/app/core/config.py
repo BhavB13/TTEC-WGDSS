@@ -1,11 +1,12 @@
-from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
     APP_NAME: str = "T&TEC Weather-Based Generation Decision Support System"
     API_V1_PREFIX: str = "/api/v1"
-    DEBUG: bool = False
+    # No DEBUG setting exists. Starlette's debug path returns tracebacks to the
+    # client and bypasses the unhandled-exception handler that applies security
+    # headers. Use LOG_LEVEL for diagnostic verbosity instead.
     LOG_LEVEL: str = "INFO"
     LOG_JSON: bool = True
     CORS_ALLOWED_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
@@ -77,6 +78,8 @@ class Settings(BaseSettings):
     # and generated sessions never enter the normal WGDSS database.
     LIVE_SCADA_SNAPSHOT_PATH: str = ""
     LIVE_SCADA_SESSION_ROOT: str = "var/live_scada_sessions"
+    LIVE_SCADA_UPLOAD_ROOT: str = "var/live_scada_uploads"
+    LIVE_SCADA_UPLOAD_MAX_BYTES: int = 52_428_800
     LIVE_SCADA_MODEL_ARTIFACT_PATH: str = ""
     FROZEN_DEMAND_MODEL_ARTIFACT_PATH: str = "var/models/wgdss-demand-v5.joblib"
     # Optional release pin. When set, hash verification happens before joblib
@@ -142,19 +145,23 @@ class Settings(BaseSettings):
         case_sensitive=True,
     )
 
-    @field_validator("DEBUG", mode="before")
-    @classmethod
-    def _coerce_debug(cls, value):
-        if isinstance(value, str):
-            normalized = value.strip().lower()
-            if normalized in {"true", "1", "yes", "on"}:
-                return True
-            if normalized in {"false", "0", "no", "off", "release"}:
-                return False
-        return value
+    @property
+    def cors_allow_all_origins(self) -> bool:
+        """True when the operator configured a wildcard origin.
+
+        Reported separately so the application can act on the wildcard
+        explicitly. Previously ``*`` was stripped from the origin list, which
+        silently produced an empty allowlist and blocked every cross-origin
+        request instead of permitting them.
+        """
+        return any(
+            origin.strip() == "*"
+            for origin in self.CORS_ALLOWED_ORIGINS.split(",")
+        )
 
     @property
     def cors_origins(self) -> list[str]:
+        """Explicitly listed origins, excluding any wildcard entry."""
         return [
             origin.strip()
             for origin in self.CORS_ALLOWED_ORIGINS.split(",")

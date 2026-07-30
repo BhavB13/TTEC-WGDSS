@@ -5,7 +5,7 @@
 One-command local launch from the repository root:
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\Users\Bhave\Downloads\TTEC-WGDSS\scripts\Start-WGDSS.ps1"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\Start-WGDSS.ps1
 
 Alternatively, double-click `START_WGDSS.cmd`. See
 `docs/LAUNCH_AND_DEPLOYMENT.md` for setup behavior and production-deployment
@@ -110,6 +110,14 @@ Timestamp meanings are intentionally separate:
 Historical charts may show post-event actuals at their observation hour. Model
 features and replay forecasts must only use rows whose `available_at` is at or
 before the simulated issue time.
+
+The dashboard replay-date control advertises only complete, quality-accepted
+five-tag days. Selecting a date seeks the simulated-live cursor to midnight,
+pauses playback, and runs the same frozen forecast/risk path used at the latest
+cursor. Use Play or Step to advance through that day. Use `Sync Now` or
+`Return to Latest SCADA` to return to the latest usable interval. The supplied
+archive currently offers complete selectable days from June 3 through June 26,
+with June 11, 16, and 21 omitted because of source gaps.
 
 `--backfill-weather` makes one free Open-Meteo Archive API request for the SCADA
 date range and stores observed feature-time weather. It does not fabricate

@@ -8,18 +8,19 @@ import threading
 from calendar import monthrange
 from collections import defaultdict
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from statistics import mean
 from typing import Callable, Protocol
 from zoneinfo import ZoneInfo
 
+from fastapi import HTTPException
 from sqlalchemy import delete, func, or_, select
 
 from app.core.config import settings
 from app.database.init_db import initialize_database
 from app.database.session import SessionLocal
 from app.models.demo_replay import DemoObservation, DemoReplayState
-from app.models.demand_forecast import ScadaReplayForecastResult
+from app.models.demand_forecast import ForecastTrainingRow, ScadaReplayForecastResult
 from app.models.scada import ScadaArchiveImportRun, ScadaGridSnapshot
 from app.models.weather import Weather
 from app.providers.open_meteo_replay_provider import (
@@ -54,8 +55,13 @@ from app.services.risk_probability_engine import (
     RiskProbabilityEngine,
     risk_result_details,
 )
+from app.services.scada_replay_availability_service import (
+    ScadaReplayAvailabilityService,
+    is_replay_usable_snapshot,
+)
 from app.services.weather_service import WeatherService
 from app.services.as_of_forecast_feature_service import AsOfForecastFeatureService
+from app.services.forecast_dataset_service import ForecastDatasetService
 from app.services.frozen_snapshot_model_service import FrozenSnapshotModelService
 
 
@@ -123,6 +129,14 @@ class _ScadaReplayObservation:
     resampling_method: str = "interval_overlap_hourly"
 
 
+@dataclass(frozen=True)
+class _PriorHourForecastEvidence:
+    forecast_demand_mw: float
+    source_issue_time: datetime
+    model_name: str
+    source: str
+
+
 class DemoReplayService:
     """Own immutable demo history and a separately persisted simulated-live cursor."""
 
@@ -143,7 +157,12 @@ class DemoReplayService:
             replay_weather_provider or OpenMeteoReplayProvider()
         )
         self.live_weather_service = live_weather_service
+        self.replay_availability_service = ScadaReplayAvailabilityService()
         self._forecast_cache: dict[tuple[datetime, tuple[str, ...]], object] = {}
+        self._prior_hour_forecast_cache: dict[
+            datetime,
+            _PriorHourForecastEvidence,
+        ] = {}
 
     def ensure_seeded(self, force: bool = False) -> int:
         if self.session_factory is SessionLocal:
@@ -152,9 +171,7 @@ class DemoReplayService:
             existing = session.scalar(select(func.count(DemoObservation.id))) or 0
             expected = 365 * 24 if not _is_leap_year(settings.DEMO_DATASET_YEAR) else 366 * 24
             if existing == expected and not force:
-                state = self._ensure_state(session)
-                if not state.clock_aligned:
-                    self._sync_state_to_wallclock(state)
+                self._ensure_state(session)
                 session.commit()
                 return int(existing)
             if existing:
@@ -252,7 +269,7 @@ class DemoReplayService:
                     mode="UNAVAILABLE",
                     active_model=None,
                     model_version=None,
-                    trained_through=active_observation.timestamp,
+                    trained_through=None,
                     generated_at=datetime.now(timezone.utc),
                     validation_status="FROZEN_ARTIFACT_REQUIRED",
                     fallback_reason=(
@@ -651,6 +668,100 @@ class DemoReplayService:
             for item in forecasts
         ]
 
+    def _rolling_prior_hour_forecasts(
+        self,
+        session,
+        observation: _WeatherGridObservation,
+        display_targets: list[datetime],
+    ) -> dict[datetime, _PriorHourForecastEvidence]:
+        """Return the +1h forecast that existed before each displayed target."""
+
+        if not isinstance(observation, _ScadaReplayObservation):
+            return {}
+        source_offset = observation.source_timestamp - observation.timestamp
+        issue_by_display_target = {
+            target: target + source_offset - timedelta(hours=1)
+            for target in display_targets
+            if target <= observation.timestamp
+        }
+        issue_times = set(issue_by_display_target.values())
+        if not issue_times:
+            return {}
+
+        evidence_by_issue: dict[datetime, _PriorHourForecastEvidence] = {}
+        persisted = list(
+            session.scalars(
+                select(ScadaReplayForecastResult).where(
+                    ScadaReplayForecastResult.horizon_hours == 1,
+                    ScadaReplayForecastResult.source_cursor_at.in_(issue_times),
+                )
+            )
+        )
+        for row in persisted:
+            issue_time = row.source_cursor_at.replace(tzinfo=None)
+            if not _is_valid_prior_hour_forecast(row, issue_time):
+                continue
+            evidence_by_issue[issue_time] = _PriorHourForecastEvidence(
+                forecast_demand_mw=row.forecast_demand_mw,
+                source_issue_time=issue_time,
+                model_name=row.model_name,
+                source="STORED_ISSUED_FORECAST",
+            )
+
+        missing = sorted(issue_times - set(evidence_by_issue))
+        for issue_time in list(missing):
+            cached = self._prior_hour_forecast_cache.get(issue_time)
+            if cached is not None:
+                evidence_by_issue[issue_time] = cached
+        missing = sorted(issue_times - set(evidence_by_issue))
+        if missing:
+            try:
+                inference_batches = ForecastDatasetService(
+                    session_factory=self.session_factory
+                ).build_inference_rows_for_cutoffs(
+                    missing,
+                    horizons_hours=(1,),
+                )
+                artifact_path = settings.FROZEN_DEMAND_MODEL_ARTIFACT_PATH.strip()
+                frozen_model = FrozenSnapshotModelService(artifact_path or None)
+                safe_rows = {
+                    issue_time: row
+                    for issue_time in missing
+                    if (
+                        (row := inference_batches.get(issue_time, {}).get(1))
+                        is not None
+                        and _is_cutoff_safe_prior_hour_row(row, issue_time)
+                    )
+                }
+                metadata, forecasts_by_issue = (
+                    frozen_model.predict_row_batches(safe_rows)
+                )
+                if metadata.status == "READY":
+                    for issue_time, forecast in forecasts_by_issue.items():
+                        if forecast is None:
+                            continue
+                        evidence = _PriorHourForecastEvidence(
+                            forecast_demand_mw=forecast.forecast_demand_mw,
+                            source_issue_time=issue_time,
+                            model_name=(
+                                metadata.model_name
+                                or "Frozen October-May demand model"
+                            ),
+                            source="RECONSTRUCTED_AS_OF_FROZEN_MODEL",
+                        )
+                        evidence_by_issue[issue_time] = evidence
+                        self._prior_hour_forecast_cache[issue_time] = evidence
+            except Exception:
+                logger.exception(
+                    "Rolling prior-hour forecast reconstruction unavailable"
+                )
+
+        return {
+            display_target: evidence_by_issue[issue_time]
+            for display_target, issue_time in issue_by_display_target.items()
+            if issue_time in evidence_by_issue
+        }
+
     @staticmethod
     def _replay_demand_forecast_bundle(
         observation: _WeatherGridObservation,
@@ -775,7 +886,7 @@ class DemoReplayService:
             active_model=primary.model_name,
             model_version=primary.model_version,
             mode=primary.quality_status,
-            trained_through=primary.feature_timestamp,
+            trained_through=primary.training_end_at,
             generated_at=primary.generated_at,
             feature_profile=primary.feature_profile,
             validation_status=primary.validation_status,
@@ -895,16 +1006,68 @@ class DemoReplayService:
             elif request.action == "reset":
                 self._sync_state_to_wallclock(state)
             elif request.action == "step":
+                state.clock_aligned = False
                 state.cursor_at = min(
                     state.replay_end,
                     state.cursor_at + timedelta(minutes=state.step_minutes),
                 )
                 if state.cursor_at >= state.replay_end:
                     state.is_playing = False
+            elif request.action == "seek":
+                self._seek_to_source_date(
+                    session,
+                    state,
+                    request.target_date,
+                    request.target_hour or 0,
+                )
             elif request.action == "configure" and state.is_playing:
                 state.last_wallclock_at = now
             session.commit()
             return self._status(session, state)
+
+    def _seek_to_source_date(
+        self,
+        session,
+        state: DemoReplayState,
+        target_date: date | None,
+        target_hour: int,
+    ) -> None:
+        if target_date is None:
+            raise HTTPException(
+                status_code=422,
+                detail="target_date is required for replay seek",
+            )
+        availability = self.replay_availability_service.summarize(session)
+        if target_date not in availability.complete_dates:
+            if not availability.complete_dates:
+                raise HTTPException(
+                    status_code=503,
+                    detail="No complete five-tag June SCADA replay days are available",
+                )
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"Replay date {target_date} is unavailable or incomplete. "
+                    f"Choose a listed complete day between "
+                    f"{availability.complete_dates[0]} and "
+                    f"{availability.complete_dates[-1]}."
+                ),
+            )
+        candidate = datetime(
+            state.replay_start.year,
+            target_date.month,
+            target_date.day,
+            target_hour,
+        )
+        if not state.replay_start <= candidate <= state.replay_end:
+            raise HTTPException(
+                status_code=422,
+                detail="Replay date falls outside the imported SCADA window",
+            )
+        state.cursor_at = candidate
+        state.is_playing = False
+        state.last_wallclock_at = None
+        state.clock_aligned = False
 
     @staticmethod
     def _scada_overlay(
@@ -920,18 +1083,7 @@ class DemoReplayService:
             snapshot
             for snapshot in snapshots
             if snapshot.timestamp.month == settings.DEMO_REPLAY_MONTH
-            and snapshot.quality_status in {"GOOD", "USABLE_WITH_WARNING"}
-            and not snapshot.missing_fields.strip()
-            and all(
-                value is not None
-                for value in (
-                    snapshot.current_demand_mw,
-                    snapshot.temperature_c,
-                    snapshot.spinning_reserve_mw,
-                    snapshot.available_capacity_mw,
-                    snapshot.online_capacity_mw,
-                )
-            )
+            and is_replay_usable_snapshot(snapshot)
         ]
         if not matching:
             return {}
@@ -1244,33 +1396,68 @@ class DemoReplayService:
             scada_overlay,
             forecast_scada_overlay,
         )
+        prior_hour_forecasts = self._rolling_prior_hour_forecasts(
+            session,
+            observation,
+            [
+                point.timestamp
+                for point in forecast_result.points
+                if point.actual_demand_mw is not None
+            ],
+        )
         direct_by_display_timestamp = {
             observation.timestamp + timedelta(hours=row.horizon_hours): row
             for row in replay_forecasts
         }
-        forecast = [
-            LoadForecastPointResponse(
-                timestamp=point.timestamp,
-                forecast_demand_mw=(
-                    direct_by_display_timestamp[point.timestamp].forecast_demand_mw
-                    if point.timestamp in direct_by_display_timestamp
-                    else point.forecast_demand_mw
-                ),
-                historical_average_mw=point.historical_average_mw,
-                actual_demand_mw=point.actual_demand_mw,
-                actual_temperature_c=point.actual_temperature_c,
-                forecast_temperature_c=point.forecast_temperature_c,
-                uncertainty_mw=(
-                    direct_by_display_timestamp[point.timestamp].forecast_uncertainty_mw
-                    if point.timestamp in direct_by_display_timestamp
-                    else point.uncertainty_mw
-                ),
-                weather_impact_mw=point.weather_impact_mw,
-                weather_confidence=point.weather_confidence,
-                weather_source_count=point.weather_source_count,
+        forecast: list[LoadForecastPointResponse] = []
+        for point in forecast_result.points:
+            prior_hour = prior_hour_forecasts.get(point.timestamp)
+            forecast.append(
+                LoadForecastPointResponse(
+                    timestamp=point.timestamp,
+                    forecast_demand_mw=(
+                        direct_by_display_timestamp[
+                            point.timestamp
+                        ].forecast_demand_mw
+                        if point.timestamp in direct_by_display_timestamp
+                        else point.forecast_demand_mw
+                    ),
+                    historical_average_mw=point.historical_average_mw,
+                    actual_demand_mw=point.actual_demand_mw,
+                    actual_temperature_c=point.actual_temperature_c,
+                    forecast_temperature_c=point.forecast_temperature_c,
+                    uncertainty_mw=(
+                        direct_by_display_timestamp[
+                            point.timestamp
+                        ].forecast_uncertainty_mw
+                        if point.timestamp in direct_by_display_timestamp
+                        else point.uncertainty_mw
+                    ),
+                    prior_hour_forecast_mw=(
+                        prior_hour.forecast_demand_mw
+                        if prior_hour is not None
+                        else None
+                    ),
+                    prior_hour_forecast_issued_at=(
+                        point.timestamp - timedelta(hours=1)
+                        if prior_hour is not None
+                        else None
+                    ),
+                    prior_hour_forecast_source=(
+                        prior_hour.source
+                        if prior_hour is not None
+                        else None
+                    ),
+                    prior_hour_forecast_model=(
+                        prior_hour.model_name
+                        if prior_hour is not None
+                        else None
+                    ),
+                    weather_impact_mw=point.weather_impact_mw,
+                    weather_confidence=point.weather_confidence,
+                    weather_source_count=point.weather_source_count,
+                )
             )
-            for point in forecast_result.points
-        ]
         historical = list(
             session.scalars(
                 select(DemoObservation).where(
@@ -1287,7 +1474,10 @@ class DemoReplayService:
         current_day_forecast = [
             point
             for point in forecast
-            if point.timestamp.date() == state.cursor_at.date()
+            if (
+                point.timestamp.date() == state.cursor_at.date()
+                and point.timestamp > state.cursor_at
+            )
         ]
         replay_status = self._status(session, state)
         if isinstance(observation, _ScadaReplayObservation):
@@ -1331,7 +1521,15 @@ class DemoReplayService:
                 current_day_peak_forecast_mw=round(
                     max(
                         point.forecast_demand_mw
-                        for point in (current_day_forecast or forecast)
+                        for point in (
+                            current_day_forecast
+                            or [
+                                point
+                                for point in forecast
+                                if point.timestamp >= state.cursor_at
+                            ]
+                            or forecast
+                        )
                     ),
                     2,
                 ),
@@ -1551,6 +1749,7 @@ class DemoReplayService:
     def _ensure_state(self, session) -> DemoReplayState:
         state = session.get(DemoReplayState, STATE_ID)
         if state is not None:
+            self._align_state_to_scada_window(session, state)
             return state
         year = settings.DEMO_DATASET_YEAR
         month = settings.DEMO_REPLAY_MONTH
@@ -1577,13 +1776,53 @@ class DemoReplayService:
         )
         state.cursor_at = self._mapped_wallclock_cursor(state)
         session.add(state)
+        self._align_state_to_scada_window(session, state)
         return state
+
+    def _align_state_to_scada_window(
+        self,
+        session,
+        state: DemoReplayState,
+    ) -> None:
+        availability = self.replay_availability_service.summarize(session)
+        if (
+            availability.source_start_at is None
+            or availability.source_end_at is None
+        ):
+            return
+
+        display_year = state.replay_start.year
+        source_start = availability.source_start_at
+        source_end = availability.source_end_at
+        replay_start = source_start.replace(year=display_year, tzinfo=None)
+        replay_end = source_end.replace(year=display_year, tzinfo=None)
+        if replay_start > replay_end:
+            return
+
+        bounds_changed = (
+            state.replay_start != replay_start
+            or state.replay_end != replay_end
+        )
+        state.replay_start = replay_start
+        state.replay_end = replay_end
+        if bounds_changed and state.clock_aligned:
+            state.cursor_at = self._mapped_wallclock_cursor(state)
+        else:
+            state.cursor_at = min(
+                replay_end,
+                max(replay_start, state.cursor_at),
+            )
+        if state.cursor_at >= replay_end:
+            state.is_playing = False
+            state.last_wallclock_at = None
 
     def _sync_state_to_wallclock(self, state: DemoReplayState) -> None:
         state.cursor_at = self._mapped_wallclock_cursor(state)
-        state.is_playing = True
+        state.is_playing = state.cursor_at < state.replay_end
         state.speed_multiplier = 1.0
-        state.last_wallclock_at = _utc_now_naive()
+        state.last_wallclock_at = (
+            _utc_now_naive() if state.is_playing else None
+        )
         state.clock_aligned = True
 
     def _mapped_wallclock_cursor(self, state: DemoReplayState) -> datetime:
@@ -1919,6 +2158,65 @@ def _forecast_datetime(value: object) -> datetime | None:
     except (TypeError, ValueError):
         return None
     return _trinidad_datetime(parsed)
+
+
+def _is_valid_prior_hour_forecast(
+    row: ScadaReplayForecastResult,
+    issue_time: datetime,
+) -> bool:
+    expected_target = issue_time + timedelta(hours=1)
+    training_cutoff = datetime.fromisoformat(
+        settings.MODEL_TRAINING_END_DATE
+    ).replace(hour=23, minute=59, second=59)
+    return (
+        row.feature_timestamp.replace(tzinfo=None) == issue_time
+        and row.forecast_timestamp.replace(tzinfo=None) == expected_target
+        and row.quality_status == "FROZEN_MODEL_INFERENCE"
+        and row.training_end_at is not None
+        and row.training_end_at.replace(tzinfo=None) <= training_cutoff
+    )
+
+
+def _is_cutoff_safe_prior_hour_row(
+    row: ForecastTrainingRow,
+    issue_time: datetime,
+) -> bool:
+    required_weather_fields = (
+        "temperature_c",
+        "humidity_percent",
+        "rainfall_mm_hr",
+        "cloud_cover_percent",
+        "wind_speed_kmh",
+        "pressure_hpa",
+        "forecast_temperature_c",
+        "forecast_humidity_percent",
+        "forecast_rainfall_mm_hr",
+        "forecast_cloud_cover_percent",
+        "forecast_wind_speed_kmh",
+        "forecast_precipitation_probability_percent",
+    )
+    available_at = row.feature_available_at or row.feature_timestamp
+    return (
+        _local_naive(available_at) <= issue_time
+        and row.feature_timestamp.replace(tzinfo=None) == issue_time
+        and row.target_timestamp.replace(tzinfo=None)
+        == issue_time + timedelta(hours=1)
+        and (
+            row.forecast_weather_issued_at is None
+            or _local_naive(row.forecast_weather_issued_at) <= issue_time
+        )
+        and row.source_quality_status.upper() != "UNUSABLE"
+        and all(
+            getattr(row, field) is not None
+            for field in required_weather_fields
+        )
+    )
+
+
+def _local_naive(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value
+    return value.astimezone(TRINIDAD_TZ).replace(tzinfo=None)
 
 
 def _ceil_hour(value: datetime) -> datetime:

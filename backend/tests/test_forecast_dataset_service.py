@@ -11,6 +11,7 @@ from app.models.demand_forecast import ForecastTrainingRow
 from app.models.forecast import Forecast
 from app.models.scada import ScadaGridSnapshot
 from app.models.weather import Weather
+from app.services.as_of_forecast_feature_service import AsOfForecastFeatureService
 from app.services.forecast_dataset_service import ForecastDatasetService
 
 
@@ -141,6 +142,56 @@ def test_forecast_dataset_builds_rows_without_future_leakage(tmp_path):
     assert row.reserve_margin_mw == 380
     assert row.online_spare_mw == 130
     assert row.source_quality_status == "GOOD"
+
+
+def test_future_grid_mutation_cannot_change_as_of_inference_features(tmp_path):
+    session_factory = _session_factory(tmp_path)
+    _seed_snapshots(session_factory)
+    _seed_weather_and_forecast(session_factory)
+    issue_time = _ts(3)
+    service = AsOfForecastFeatureService(session_factory=session_factory)
+
+    before = service.build(
+        issue_time,
+        source_provider="LEAKAGE_AUDIT",
+        data_mode="HISTORICAL_REPLAY",
+        include_training_rows=False,
+        required_horizons=(1, 2, 3),
+        require_weather=False,
+    )
+    with session_factory() as session:
+        future_rows = list(
+            session.scalars(
+                select(ScadaGridSnapshot).where(
+                    ScadaGridSnapshot.timestamp > issue_time
+                )
+            )
+        )
+        for row in future_rows:
+            row.current_demand_mw += 5000.0
+            row.online_capacity_mw += 5000.0
+            row.available_capacity_mw += 5000.0
+        session.commit()
+
+    after = service.build(
+        issue_time,
+        source_provider="LEAKAGE_AUDIT",
+        data_mode="HISTORICAL_REPLAY",
+        include_training_rows=False,
+        required_horizons=(1, 2, 3),
+        require_weather=False,
+    )
+
+    assert before.diagnostics.feature_fingerprint == (
+        after.diagnostics.feature_fingerprint
+    )
+    assert {
+        horizon: row.current_demand_mw
+        for horizon, row in before.inference_rows.items()
+    } == {
+        horizon: row.current_demand_mw
+        for horizon, row in after.inference_rows.items()
+    }
 
 
 def test_forecast_dataset_uses_requested_horizons_and_replaces_rows(tmp_path):
@@ -433,6 +484,27 @@ def test_forecast_dataset_builds_future_inference_from_latest_snapshot(tmp_path)
     assert rows[2].target_timestamp == _ts(9)
 
 
+def test_forecast_dataset_batches_independent_as_of_boundaries(tmp_path):
+    session_factory = _session_factory(tmp_path)
+    _seed_snapshots(session_factory, range(0, 8))
+    _seed_weather_and_forecast(session_factory, range(0, 10))
+
+    batches = ForecastDatasetService(
+        session_factory=session_factory
+    ).build_inference_rows_for_cutoffs(
+        [_ts(5), _ts(7)],
+        horizons_hours=(1,),
+    )
+
+    assert set(batches) == {_ts(5), _ts(7)}
+    assert batches[_ts(5)][1].feature_timestamp == _ts(5)
+    assert batches[_ts(5)][1].target_timestamp == _ts(6)
+    assert batches[_ts(5)][1].current_demand_mw == 850
+    assert batches[_ts(7)][1].feature_timestamp == _ts(7)
+    assert batches[_ts(7)][1].target_timestamp == _ts(8)
+    assert batches[_ts(7)][1].current_demand_mw == 870
+
+
 def test_forecast_dataset_refuses_inference_from_bad_latest_scada(tmp_path):
     session_factory = _session_factory(tmp_path)
     _seed_snapshots(session_factory, range(0, 3))
@@ -507,3 +579,63 @@ def test_replay_waits_until_irregular_interval_is_available_and_issue_hour_is_sa
     assert at_safe_issue.inference_rows[1].feature_available_at == _ts(9) + timedelta(
         minutes=30
     )
+
+
+def test_feature_lags_exclude_snapshots_not_yet_available_at_issue_time(tmp_path):
+    """A late-arriving bucket must not leak into a later row's feature lags.
+
+    `available_at` can fall after a subsequent observation hour whenever one
+    contributing field was delayed or backfilled. Keying feature lookups on
+    observation hour alone would admit that value into the feature vector.
+    """
+    session_factory = _session_factory(tmp_path)
+    _seed_snapshots(session_factory, range(0, 8))
+    _seed_weather_and_forecast(session_factory, range(0, 8))
+
+    with session_factory() as session:
+        late = session.scalars(
+            select(ScadaGridSnapshot).where(ScadaGridSnapshot.timestamp == _ts(5))
+        ).one()
+        # Hour 5 does not finalize until hour 9, well after the hour 6 issue.
+        late.available_at = _ts(9)
+        session.commit()
+
+    dataset = ForecastDatasetService(
+        session_factory=session_factory
+    ).build_evaluation_dataset(as_of=_ts(20), horizons_hours=(1,))
+
+    row = next(row for row in dataset.rows if row.feature_timestamp == _ts(6))
+
+    # Hour 5 was not available at hour 6, so the 1h lag must be withheld.
+    assert row.lag_1h_demand_mw is None
+    # Hour 4 was available, so the 2h lag is still populated.
+    assert row.lag_2h_demand_mw == 840
+
+
+def test_inference_lags_exclude_snapshots_not_yet_available_at_cutoff(tmp_path):
+    """The as-of inference path must gate feature lags on availability too.
+
+    `_load_inference_collections` reads by timestamp range without an
+    availability filter, so the lookup map has to be built from the
+    availability-filtered snapshots rather than the full set.
+    """
+    session_factory = _session_factory(tmp_path)
+    _seed_snapshots(session_factory, range(0, 8))
+    _seed_weather_and_forecast(session_factory, range(0, 8))
+
+    with session_factory() as session:
+        late = session.scalars(
+            select(ScadaGridSnapshot).where(ScadaGridSnapshot.timestamp == _ts(5))
+        ).one()
+        late.available_at = _ts(9)
+        session.commit()
+
+    rows = ForecastDatasetService(session_factory=session_factory).build_inference_rows(
+        horizons_hours=(1,), as_of=_ts(6) + timedelta(minutes=30)
+    )
+
+    row = rows[1]
+    assert row.feature_observation_time == _ts(6)
+    # Hour 5 had not finalized by the hour 6 cutoff.
+    assert row.lag_1h_demand_mw is None
+    assert row.lag_2h_demand_mw == 840

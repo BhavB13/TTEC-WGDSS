@@ -242,6 +242,13 @@ The application has no SCADA/OSI write or control capability. Read
 `SCADA_OSI_CONTEXT.md`, `SCADA_OSI_CONFIRMATION_REGISTER.md`, and
 `SCADA_OSI_READ_ONLY_SECURITY.md` before designing any production provider.
 
+The June date selector is an as-of replay control, not a static report filter.
+Selecting a listed day seeks to midnight, pauses the replay, and keeps demand
+forecasting, generation-need analysis, and guidance active with cutoff-safe
+inputs. Play and Step continue from the selected date. `Sync Now` returns to
+the latest usable five-tag interval. Dates with incomplete five-tag evidence
+are deliberately omitted rather than supplemented with synthetic capacity.
+
 Initialize or reset it with:
 
 ```powershell

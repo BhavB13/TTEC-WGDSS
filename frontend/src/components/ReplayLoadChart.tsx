@@ -23,6 +23,7 @@ const TEMPERATURE_LINE_COLOR = "#fb7185";
 type LoadChartSeries =
   | "range"
   | "forecast"
+  | "priorForecast"
   | "historical"
   | "actual"
   | "generation"
@@ -32,14 +33,25 @@ export default function ReplayLoadChart({
   replay,
   theme = "dark",
   compact = false,
+  boundaryTimestamp = null,
+  eyebrow = "Full-Day Load Forecast",
+  heading,
+  metadata,
+  generationLabel,
 }: {
   replay: ReplayDashboard;
   theme?: "dark" | "light";
   compact?: boolean;
+  boundaryTimestamp?: string | null;
+  eyebrow?: string;
+  heading?: string;
+  metadata?: string;
+  generationLabel?: string;
 }) {
   const [seriesVisible, setSeriesVisible] = useState<Record<LoadChartSeries, boolean>>({
     range: true,
     forecast: true,
+    priorForecast: true,
     historical: true,
     actual: true,
     generation: true,
@@ -48,10 +60,11 @@ export default function ReplayLoadChart({
   const text = theme === "light" ? "#334155" : "#cbd5e1";
   const grid = theme === "light" ? "rgba(71,85,105,.16)" : "rgba(148,163,184,.12)";
   const points = replay.full_day_load_forecast;
-  const usesTraGeneration = replay.status.mode === "historical_replay";
-  const generationSeriesLabel = usesTraGeneration
-    ? "Generation (TRA)"
-    : "Revealed generation";
+  const usesTraGeneration =
+    generationLabel != null || replay.status.mode === "historical_replay";
+  const generationSeriesLabel =
+    generationLabel ??
+    (usesTraGeneration ? "Generation (TRA)" : "Revealed generation");
   const {
     revealedGeneration,
     revealedSystemSpin,
@@ -104,12 +117,83 @@ export default function ReplayLoadChart({
     observedTemperature.some((value) => value !== null) ||
     forecastTemperature.some((value) => value !== null);
   const presentBoundaryIndex = useMemo(() => {
+    if (boundaryTimestamp) {
+      const boundary = new Date(boundaryTimestamp).getTime();
+      let matched = -1;
+      points.forEach((point, index) => {
+        if (new Date(point.timestamp).getTime() <= boundary) {
+          matched = index;
+        }
+      });
+      return matched;
+    }
     for (let index = points.length - 1; index >= 0; index -= 1) {
       if (points[index]?.actual_demand_mw != null) {
         return index;
       }
     }
     return -1;
+  }, [boundaryTimestamp, points]);
+  const {
+    forwardForecast,
+    forwardLowerBound,
+    forwardUpperBound,
+    priorHourForecast,
+  } = useMemo(() => {
+    const startsAt = presentBoundaryIndex >= 0 ? presentBoundaryIndex : 0;
+    return {
+      forwardForecast: points.map((point, index) => {
+        if (index < startsAt) {
+          return null;
+        }
+        if (index === startsAt && point.actual_demand_mw != null) {
+          return point.actual_demand_mw;
+        }
+        return point.forecast_demand_mw;
+      }),
+      forwardLowerBound: points.map((point, index) => {
+        if (index < startsAt) {
+          return null;
+        }
+        if (index === startsAt && point.actual_demand_mw != null) {
+          return point.actual_demand_mw;
+        }
+        return point.forecast_demand_mw - point.uncertainty_mw;
+      }),
+      forwardUpperBound: points.map((point, index) => {
+        if (index < startsAt) {
+          return null;
+        }
+        if (index === startsAt && point.actual_demand_mw != null) {
+          return point.actual_demand_mw;
+        }
+        return point.forecast_demand_mw + point.uncertainty_mw;
+      }),
+      priorHourForecast: points.map((point) =>
+        point.actual_demand_mw != null
+          ? point.prior_hour_forecast_mw ?? null
+          : null,
+      ),
+    };
+  }, [points, presentBoundaryIndex]);
+  const priorHourMae = useMemo(() => {
+    const absoluteErrors = points.flatMap((point) =>
+      point.actual_demand_mw != null &&
+      point.prior_hour_forecast_mw != null
+        ? [
+            Math.abs(
+              point.prior_hour_forecast_mw - point.actual_demand_mw,
+            ),
+          ]
+        : [],
+    );
+    if (absoluteErrors.length === 0) {
+      return null;
+    }
+    return (
+      absoluteErrors.reduce((total, value) => total + value, 0) /
+      absoluteErrors.length
+    );
   }, [points]);
   const presentBoundaryPlugin = useMemo<Plugin<"line">>(
     () => ({
@@ -168,15 +252,22 @@ export default function ReplayLoadChart({
   const yAxisBounds = useMemo(
     () =>
       getChartBounds([
+        ...forwardLowerBound,
+        ...forwardUpperBound,
+        ...priorHourForecast,
         ...points.flatMap((point) => [
-          point.forecast_demand_mw - point.uncertainty_mw,
-          point.forecast_demand_mw + point.uncertainty_mw,
           point.historical_average_mw,
           point.actual_demand_mw,
         ]),
         ...revealedGeneration,
       ]),
-    [points, revealedGeneration],
+    [
+      forwardLowerBound,
+      forwardUpperBound,
+      priorHourForecast,
+      points,
+      revealedGeneration,
+    ],
   );
   const temperatureAxisBounds = useMemo(
     () =>
@@ -193,9 +284,7 @@ export default function ReplayLoadChart({
       datasets: [
         {
           label: "Forecast lower bound",
-          data: points.map(
-            (point) => point.forecast_demand_mw - point.uncertainty_mw,
-          ),
+          data: forwardLowerBound,
           borderColor: "rgba(34,211,238,.2)",
           backgroundColor: "rgba(34,211,238,.08)",
           borderWidth: 0.8,
@@ -206,9 +295,7 @@ export default function ReplayLoadChart({
         },
         {
           label: "Forecast uncertainty",
-          data: points.map(
-            (point) => point.forecast_demand_mw + point.uncertainty_mw,
-          ),
+          data: forwardUpperBound,
           borderColor: "rgba(34,211,238,.2)",
           backgroundColor: "rgba(34,211,238,.08)",
           fill: "-1",
@@ -219,8 +306,8 @@ export default function ReplayLoadChart({
           hidden: !seriesVisible.range,
         },
         {
-          label: "Forecast demand",
-          data: points.map((point) => point.forecast_demand_mw),
+          label: "Forward forecast demand",
+          data: forwardForecast,
           borderColor: "#22d3ee",
           backgroundColor: "rgba(34,211,238,.10)",
           fill: true,
@@ -231,6 +318,21 @@ export default function ReplayLoadChart({
           tension: 0.3,
           yAxisID: "y",
           hidden: !seriesVisible.forecast,
+        },
+        {
+          label: "Previous-hour forecast",
+          data: priorHourForecast,
+          borderColor: "#38bdf8",
+          backgroundColor: "transparent",
+          borderDash: [4, 3],
+          borderWidth: 1.6,
+          pointRadius: compact ? 0 : 1.4,
+          pointHoverRadius: 5,
+          pointHitRadius: 14,
+          spanGaps: false,
+          tension: 0.3,
+          yAxisID: "y",
+          hidden: !seriesVisible.priorForecast,
         },
         {
           label: "Historical hourly average",
@@ -315,11 +417,15 @@ export default function ReplayLoadChart({
     };
   }, [
     compact,
+    forwardForecast,
+    forwardLowerBound,
+    forwardUpperBound,
     forecastTemperature,
     generationSeriesLabel,
     hasRevealedGeneration,
     hasTemperatureSeries,
     observedTemperature,
+    priorHourForecast,
     points,
     revealedGeneration,
     seriesVisible,
@@ -329,17 +435,20 @@ export default function ReplayLoadChart({
     <section className="grid h-full min-h-0 w-full min-w-0 grid-rows-[auto_auto_minmax(0,1fr)] overflow-hidden rounded-2xl border border-cyan-500/15 bg-slate-900/80 p-2.5 shadow-[0_0_34px_rgba(8,145,178,0.08)]">
       <div className="flex min-w-0 items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-cyan-300">Full-Day Load Forecast</p>
+          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-cyan-300">{eyebrow}</p>
           <h2 className="mt-0.5 text-sm font-semibold text-white">
-            {usesTraGeneration
-              ? "Demand forecast with revealed demand and TRA"
-              : "Demand forecast with revealed demand and generation"}
+            {heading ??
+              (usesTraGeneration
+              ? "Observed demand, previous-hour forecast, forward outlook, and TRA"
+              : "Observed demand, previous-hour forecast, and forward outlook")}
           </h2>
           <p className="mt-0.5 break-words text-[9px] leading-tight text-slate-400">
-            {replay.summary.forecast_model} · MAE {replay.summary.forecast_mae_mw.toFixed(1)} MW · {replay.summary.training_rows} prior rows
-            {replay.summary.forecast_trained_through
-              ? ` · data through ${formatHour(replay.summary.forecast_trained_through)}`
-              : ""}
+            {metadata ??
+              `${replay.summary.forecast_model} · validation MAE ${replay.summary.forecast_mae_mw.toFixed(1)} MW · ${replay.summary.training_rows} prior rows${
+                replay.summary.forecast_trained_through
+                  ? ` · data through ${formatHour(replay.summary.forecast_trained_through)}`
+                  : ""
+              }`}
           </p>
         </div>
         <div className="flex shrink-0 flex-wrap justify-end gap-1">
@@ -348,13 +457,18 @@ export default function ReplayLoadChart({
               Observed through {formatHour(points[presentBoundaryIndex].timestamp)}
             </span>
           ) : null}
+          {priorHourMae != null ? (
+            <span className="whitespace-nowrap rounded-full border border-sky-500/25 bg-sky-500/10 px-2 py-1 text-[9px] font-semibold text-sky-100">
+              Elapsed +1h MAE {priorHourMae.toFixed(1)} MW
+            </span>
+          ) : null}
           <span className="whitespace-nowrap rounded-full border border-cyan-500/25 bg-cyan-500/10 px-2 py-1 text-[9px] font-semibold text-cyan-100">
             Forecast peak {replay.summary.current_day_peak_forecast_mw.toFixed(0)} MW
           </span>
         </div>
       </div>
       <ChartKey
-        generationLabel={usesTraGeneration ? "Generation (TRA)" : "Generation output"}
+        generationLabel={generationSeriesLabel}
         showGeneration={hasRevealedGeneration}
         showTemperature={hasTemperatureSeries}
         visible={seriesVisible}
@@ -420,7 +534,8 @@ export default function ReplayLoadChart({
                   },
                   label: (context) => {
                     const labels: Record<string, string> = {
-                      "Forecast demand": "Forecast demand",
+                      "Forward forecast demand": "Forward forecast demand",
+                      "Previous-hour forecast": "Previous-hour forecast",
                       "Historical hourly average": "Historical average",
                       "Revealed actual": "Actual demand",
                       "Revealed generation": "Generation output",
@@ -438,12 +553,50 @@ export default function ReplayLoadChart({
                     return `${label}: ${formatMegawatts(Number(context.raw))}`;
                   },
                   afterLabel: (context) => {
-                    if (context.dataset.label !== "Forecast demand") {
+                    if (context.dataset.label === "Previous-hour forecast") {
+                      const point = points[context.dataIndex];
+                      if (!point || point.prior_hour_forecast_mw == null) {
+                        return [];
+                      }
+                      const details = point.prior_hour_forecast_issued_at
+                        ? [
+                            `Issued at ${formatTooltipTimestamp(point.prior_hour_forecast_issued_at)}`,
+                          ]
+                        : [];
+                      if (point.actual_demand_mw != null) {
+                        details.push(
+                          `Error vs actual: ${formatSignedMegawatts(
+                            point.prior_hour_forecast_mw -
+                              point.actual_demand_mw,
+                            1,
+                          )}`,
+                        );
+                      }
+                      if (point.prior_hour_forecast_model) {
+                        details.push(
+                          `Model: ${point.prior_hour_forecast_model}`,
+                        );
+                      }
+                      details.push(
+                        point.prior_hour_forecast_source ===
+                          "STORED_ISSUED_FORECAST"
+                          ? "Stored forecast issued before observation"
+                          : "Cutoff-safe reconstruction with frozen model",
+                      );
+                      return details;
+                    }
+                    if (context.dataset.label !== "Forward forecast demand") {
                       return [];
                     }
                     const point = points[context.dataIndex];
                     if (!point) {
                       return [];
+                    }
+                    if (
+                      context.dataIndex === presentBoundaryIndex &&
+                      point.actual_demand_mw != null
+                    ) {
+                      return ["Forecast origin: latest observed demand"];
                     }
                     return [
                       `90% forecast range: ${formatMegawatts(point.forecast_demand_mw - point.uncertainty_mw)} to ${formatMegawatts(point.forecast_demand_mw + point.uncertainty_mw)}`,
@@ -553,10 +706,10 @@ function ChartKey({
 }) {
   const columnsClass =
     showGeneration && showTemperature
-      ? "sm:grid-cols-3 xl:grid-cols-6"
+      ? "sm:grid-cols-4 xl:grid-cols-7"
       : showGeneration || showTemperature
-        ? "sm:grid-cols-5"
-        : "sm:grid-cols-4";
+        ? "sm:grid-cols-3 xl:grid-cols-6"
+        : "sm:grid-cols-5";
 
   return (
     <div
@@ -564,7 +717,8 @@ function ChartKey({
       className={`mt-1.5 grid w-full min-w-0 grid-cols-2 items-stretch gap-1 border-t border-slate-700/50 pt-1.5 text-[9px] font-medium text-slate-300 ${columnsClass}`}
     >
       <ChartKeyItem label="90% forecast range" variant="band" active={visible.range} onClick={() => onToggle("range")} />
-      <ChartKeyItem label="Forecast demand" variant="forecast" active={visible.forecast} onClick={() => onToggle("forecast")} />
+      <ChartKeyItem label="Forward forecast" variant="forecast" active={visible.forecast} onClick={() => onToggle("forecast")} />
+      <ChartKeyItem label="Previous-hour forecast" variant="priorForecast" active={visible.priorForecast} onClick={() => onToggle("priorForecast")} />
       <ChartKeyItem label="Historical average" variant="historical" active={visible.historical} onClick={() => onToggle("historical")} />
       <ChartKeyItem label="Actual demand" variant="actual" active={visible.actual} onClick={() => onToggle("actual")} />
       {showGeneration ? (
@@ -592,6 +746,7 @@ function ChartKeyItem({
   variant:
     | "band"
     | "forecast"
+    | "priorForecast"
     | "historical"
     | "actual"
     | "generation"
@@ -614,6 +769,7 @@ function ChartKeyItem({
   const indicatorClass = {
     band: "h-2.5 border border-cyan-400/40 bg-cyan-400/10",
     forecast: "h-0 border-t-2 border-cyan-400",
+    priorForecast: "h-0 border-t-2 border-dashed border-sky-400",
     historical: "h-0 border-t-2 border-dashed border-slate-500",
     actual: "h-0 border-t-[3px] border-emerald-400",
     generation: "h-0 border-t-[3px] border-dashed border-amber-400",

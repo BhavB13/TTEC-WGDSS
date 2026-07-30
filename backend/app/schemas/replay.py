@@ -1,7 +1,7 @@
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class ReplayStatusResponse(BaseModel):
@@ -37,6 +37,10 @@ class OperationalTrendPointResponse(BaseModel):
 class LoadForecastPointResponse(BaseModel):
     timestamp: datetime
     forecast_demand_mw: float
+    prior_hour_forecast_mw: float | None = None
+    prior_hour_forecast_issued_at: datetime | None = None
+    prior_hour_forecast_source: str | None = None
+    prior_hour_forecast_model: str | None = None
     historical_average_mw: float
     actual_demand_mw: float | None = None
     actual_temperature_c: float | None = None
@@ -82,6 +86,14 @@ class ReplayDashboardResponse(BaseModel):
 
 
 class ReplayControlRequest(BaseModel):
-    action: Literal["play", "pause", "reset", "step", "configure"]
+    action: Literal["play", "pause", "reset", "step", "configure", "seek"]
     step_minutes: int | None = Field(default=None, ge=15, le=1440)
     speed_multiplier: float | None = Field(default=None, ge=1, le=86400)
+    target_date: date | None = None
+    target_hour: int | None = Field(default=None, ge=0, le=23)
+
+    @model_validator(mode="after")
+    def validate_seek_target(self) -> "ReplayControlRequest":
+        if self.action == "seek" and self.target_date is None:
+            raise ValueError("target_date is required for replay seek")
+        return self

@@ -1,5 +1,10 @@
 # Installation, Configuration, and Deployment
 
+> **Superseded in part.** This document describes the `DEBUG` setting, which was removed on 2026-07-29. See
+> `docs/ConfigurationReference.md` for the current description and
+> `docs/CodeReviewFindingsAndFixes.md` for the reason.
+> Retained as a historical reference.
+
 ## Supported Development Path
 
 The repository is currently validated as a Windows development/demo

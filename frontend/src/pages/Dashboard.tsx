@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import CurrentConditions from "../components/CurrentConditions";
 import DemandForecastChart from "../components/DemandForecastChart";
@@ -34,8 +41,6 @@ import type {
   ReplayDashboard,
 } from "../types/dashboard";
 import { getTemperatureMetricLabel } from "../utils/weatherTemperature";
-import { useDashboardTime } from "../context/DashboardTimeContext";
-import { DashboardTimeProvider } from "../context/DashboardTimeContext";
 
 type LoadState = "loading" | "ready" | "error";
 type ThemeMode = "dark" | "light";
@@ -105,15 +110,10 @@ const FALLBACK_RECOMMENDATION: DashboardSnapshot["recommendation"] = {
 };
 
 export default function Dashboard() {
-  return (
-    <DashboardTimeProvider>
-      <DashboardContent />
-    </DashboardTimeProvider>
-  );
+  return <DashboardContent />;
 }
 
 function DashboardContent() {
-  const dashboardTime = useDashboardTime();
   const [state, setState] = useState<LoadState>("loading");
   const [theme, setTheme] = useState<ThemeMode>(() => {
     try {
@@ -133,7 +133,7 @@ function DashboardContent() {
   const [capacityPlanBusy, setCapacityPlanBusy] = useState(false);
   const [capacityPlanError, setCapacityPlanError] = useState("");
   const [weatherDisplayMode, setWeatherDisplayMode] =
-    useState<WeatherDisplayMode>("replay");
+    useState<WeatherDisplayMode>("live");
   const [liveWeatherState, setLiveWeatherState] =
     useState<LiveWeatherState>("idle");
   const [liveWeather, setLiveWeather] = useState<{
@@ -142,6 +142,13 @@ function DashboardContent() {
     fetchedAt: string;
   } | null>(null);
   const [liveWeatherError, setLiveWeatherError] = useState("");
+
+  // Snapshot requests are fired from both the background poll and operator
+  // actions such as a replay seek. Responses can therefore resolve out of
+  // order, so each request is sequenced and only the newest one is allowed to
+  // write state. Without this, a slow poll issued before a seek could resolve
+  // afterwards and overwrite the seeked day with the previous one.
+  const requestSequenceRef = useRef(0);
 
   const loadSnapshot = useCallback(
     async (
@@ -158,34 +165,29 @@ function DashboardContent() {
       }
       setError("");
 
+      const requestId = ++requestSequenceRef.current;
+      const isCurrent = () => requestId === requestSequenceRef.current;
+
       try {
         const data = await getDashboardSnapshot({
           forceRefresh,
-          selectedDate: dashboardTime.selectedDate,
         });
+        if (!isCurrent()) {
+          return;
+        }
         setSnapshot(data);
         setCapacityPlan(data.capacity_plan ?? null);
         setCapacityPlanError("");
         setRefreshError("");
         setState("ready");
-        if (
-          dashboardTime.selectedDate &&
-          data.time_context.is_active_day
-        ) {
-          dashboardTime.resetToActiveDay();
-        }
       } catch (cause) {
+        if (!isCurrent()) {
+          return;
+        }
         const message =
           cause instanceof Error
             ? cause.message
             : "Failed to load dashboard snapshot";
-        if (
-          dashboardTime.selectedDate &&
-          message.includes("selected_date")
-        ) {
-          dashboardTime.resetToActiveDay();
-          return;
-        }
         if (showLoading) {
           setSnapshot(null);
           setError(message);
@@ -199,28 +201,27 @@ function DashboardContent() {
         }
       }
     },
-    [
-      dashboardTime.selectedDate,
-      dashboardTime.resetToActiveDay,
-    ],
+    [],
   );
 
   useEffect(() => {
     void loadSnapshot({ forceRefresh: true, showLoading: true });
   }, [loadSnapshot]);
 
-  useEffect(() => {
-    setWeatherDisplayMode(
-      dashboardTime.selectedDate ? "replay" : "live",
-    );
-  }, [dashboardTime.selectedDate]);
+  // Depend on a stable boolean, not the replay object. `snapshot.replay` is a
+  // fresh object on every poll, so depending on it rebuilt the interval on
+  // every tick and the cadence drifted with fetch latency.
+  const isReplayMode = Boolean(snapshot?.replay);
 
   useEffect(() => {
-    const refreshInterval = window.setInterval(() => {
-      void loadSnapshot({ forceRefresh: false, showLoading: false });
-    }, snapshot?.replay ? 5_000 : 5 * 60 * 1000);
+    const refreshInterval = window.setInterval(
+      () => {
+        void loadSnapshot({ forceRefresh: false, showLoading: false });
+      },
+      isReplayMode ? 5_000 : 5 * 60 * 1000,
+    );
     return () => window.clearInterval(refreshInterval);
-  }, [loadSnapshot, snapshot?.replay]);
+  }, [loadSnapshot, isReplayMode]);
 
   const handleReplayControl = useCallback(
     async (input: Parameters<typeof controlReplay>[0]) => {
@@ -234,6 +235,23 @@ function DashboardContent() {
     },
     [loadSnapshot],
   );
+
+  const handleReplayDateSelect = useCallback(
+    async (selectedDate: string) => {
+      setWeatherDisplayMode("replay");
+      await handleReplayControl({
+        action: "seek",
+        target_date: selectedDate,
+        target_hour: 0,
+      });
+    },
+    [handleReplayControl],
+  );
+
+  const handleReplayReturnToLatest = useCallback(async () => {
+    setWeatherDisplayMode("live");
+    await handleReplayControl({ action: "reset" });
+  }, [handleReplayControl]);
 
   const handleCapacityPlanEvaluate = useCallback(
     async (actions: CapacityStartActionInput[]) => {
@@ -284,7 +302,7 @@ function DashboardContent() {
   }, []);
 
   useEffect(() => {
-    if (dashboardTime.selectedDate || weatherDisplayMode !== "live") {
+    if (weatherDisplayMode !== "live") {
       return undefined;
     }
     void loadLiveWeather();
@@ -292,7 +310,7 @@ function DashboardContent() {
       void loadLiveWeather();
     }, 5 * 60 * 1000);
     return () => window.clearInterval(interval);
-  }, [dashboardTime.selectedDate, loadLiveWeather, weatherDisplayMode]);
+  }, [loadLiveWeather, weatherDisplayMode]);
 
   useEffect(() => {
     try {
@@ -354,6 +372,26 @@ function DashboardContent() {
     fallback_used: false,
     notes: ["Data-quality metadata was not supplied by the API"],
   };
+  // `time_context` can be absent on a degraded response, exactly like every
+  // other snapshot section above. It was previously dereferenced directly at
+  // render time, so a missing value threw and blanked the whole dashboard.
+  const timeContext: DashboardSnapshot["time_context"] = snapshot.time_context ?? {
+    selected_date: "",
+    active_date: "",
+    is_active_day: true,
+    displayed_at: weather.timestamp,
+    granularity: "hourly",
+    source: "UNAVAILABLE",
+    value_classification: "UNKNOWN",
+    available_start: "",
+    available_end: "",
+    available_dates: [],
+    completeness_percent: 0,
+    record_count: 0,
+    is_complete: false,
+    notice: "Time context metadata was not supplied by the API",
+    series: [],
+  };
   const forecastItems = Array.isArray(snapshot.forecast?.items)
     ? snapshot.forecast.items
     : [];
@@ -362,7 +400,7 @@ function DashboardContent() {
     : new Date();
   const upcomingForecastItems = getUpcomingForecastItems(forecastItems, forecastReference, 6);
   const activeForecastItems =
-    snapshot.time_context.is_active_day ? upcomingForecastItems : [];
+    timeContext.is_active_day ? upcomingForecastItems : [];
   const liveUpcomingForecastItems = getUpcomingForecastItems(
     liveWeather?.forecast ?? [],
     new Date(),
@@ -376,24 +414,24 @@ function DashboardContent() {
   return (
     <Shell
       lastUpdated={
-        snapshot.time_context.is_active_day
+        timeContext.is_active_day
           ? scadaStatus?.latest_snapshot ?? weather.timestamp
-          : snapshot.time_context.displayed_at ?? weather.timestamp
+          : timeContext.displayed_at ?? weather.timestamp
       }
       systemStatus={systemStatus}
       gridStatus={grid.grid_status}
       weatherStatus={
-        snapshot.time_context.is_active_day
+        timeContext.is_active_day
           ? dataQuality.weather_status
           : "ARCHIVED"
       }
       forecastStatus={
-        snapshot.time_context.is_active_day
+        timeContext.is_active_day
           ? dataQuality.weather_status
           : "NOT APPLICABLE"
       }
       scenarioLabel={
-        snapshot.time_context.is_active_day && snapshot.replay
+        timeContext.is_active_day && snapshot.replay
             ? "June 2026 Replay"
             : "Previous June Day"
       }
@@ -407,18 +445,25 @@ function DashboardContent() {
           <WeatherMap
             className="h-full min-h-0"
             weather={weather}
-            liveSamplingEnabled={snapshot.time_context.is_active_day}
+            liveSamplingEnabled={timeContext.is_active_day}
           />
         </section>
 
         <section className="dashboard-workspace">
           <div className="flex h-full min-h-0 w-full min-w-0 flex-col gap-2 overflow-hidden">
-            <DayNavigationBar
-              context={snapshot.time_context ?? null}
-              provenance={snapshot.inference_provenance ?? null}
-            />
+            {activeTab !== "liveScadaTest" ? (
+              <DayNavigationBar
+                context={snapshot.time_context ?? null}
+                provenance={snapshot.inference_provenance ?? null}
+                busy={replayBusy}
+                onSelectDate={handleReplayDateSelect}
+                onReturnToLatest={handleReplayReturnToLatest}
+              />
+            ) : null}
             <TabBar activeTab={activeTab} onChange={setActiveTab} />
-            {snapshot.replay && snapshot.time_context.is_active_day ? (
+            {snapshot.replay &&
+            timeContext.is_active_day &&
+            activeTab !== "liveScadaTest" ? (
               <ReplayControlBar
                 status={snapshot.replay.status}
                 sourceTimestamp={scadaStatus?.latest_snapshot}
@@ -437,9 +482,9 @@ function DashboardContent() {
                     forecastItems={activeForecastItems}
                     calibration={calibration}
                     theme={theme}
-                    timeContext={snapshot.time_context}
+                    timeContext={timeContext}
                     replay={
-                      snapshot.time_context.is_active_day
+                      timeContext.is_active_day
                         ? snapshot.replay ?? null
                         : null
                     }
@@ -481,16 +526,16 @@ function DashboardContent() {
                     fetchedAt={liveWeather?.fetchedAt ?? null}
                     onRefresh={loadLiveWeather}
                     hourlyDemandForecast={hourlyDemandForecast}
-                    daySeries={snapshot.time_context.series}
+                    daySeries={timeContext.series}
                   />
                 </WorkspacePage>
               ) : null}
 
               {activeTab === "demandForecast" ? (
                 <WorkspacePage>
-                  {!snapshot.time_context.is_active_day ? (
+                  {!timeContext.is_active_day ? (
                     <SelectedDayChart
-                      context={snapshot.time_context}
+                      context={timeContext}
                       theme={theme}
                     />
                   ) : (
@@ -511,7 +556,7 @@ function DashboardContent() {
                   <RiskGaugeTab
                     probability={probability}
                     capacityPlan={
-                      snapshot.time_context.is_active_day ? capacityPlan : null
+                      timeContext.is_active_day ? capacityPlan : null
                     }
                     theme={theme}
                   />
@@ -523,7 +568,7 @@ function DashboardContent() {
                   <OperationalGuidanceTab
                     recommendation={recommendation}
                     capacityPlan={
-                      snapshot.time_context.is_active_day ? capacityPlan : null
+                      timeContext.is_active_day ? capacityPlan : null
                     }
                     busy={capacityPlanBusy}
                     error={capacityPlanError}
@@ -542,7 +587,7 @@ function DashboardContent() {
                     scadaStatus={scadaStatus}
                     theme={theme}
                     replay={
-                      snapshot.time_context.is_active_day
+                      timeContext.is_active_day
                         ? snapshot.replay ?? null
                         : null
                     }
@@ -2434,7 +2479,7 @@ function ModelStatusPanel({
           {topFeatures.length
             ? `Top model evidence: ${topFeatures.map(([name, value]) => `${name.replace(/_/g, " ")} ${(value * 100).toFixed(0)}%`).join(" · ")}`
             : modelStatus?.fallback_reason ?? `${replay?.summary.weather_features.length ?? 0} replay features configured; per-feature importance unavailable.`}
-          {modelStatus?.trained_through ? ` · Display-clock training cutoff ${formatShortDateTime(modelStatus.trained_through)}` : ""}
+          {modelStatus?.trained_through ? ` · Training cutoff ${formatShortDateTime(modelStatus.trained_through)}` : ""}
           {scadaStatus?.latest_snapshot ? ` · Source snapshot ${formatShortDateTime(scadaStatus.latest_snapshot)}` : ""}
           {scadaStatus?.available_at ? ` · Source finalized ${formatShortDateTime(scadaStatus.available_at)}` : ""}
         </div>
@@ -2768,13 +2813,31 @@ function findHourlyDemandForecast(
   // demand curve uses the June replay date. Match civil hour only as an
   // explicitly labelled display join; model features remain timestamp-aligned
   // in the backend.
-  const targetHour = new Date(timestamp).getHours();
+  //
+  // Both sides are resolved in Trinidad civil time rather than the viewer's
+  // local zone. The comparison is offset-invariant for a fixed offset, but a
+  // viewer in a zone observing daylight saving could otherwise compare hours
+  // across a transition. This also matches every other formatter in this file.
+  const targetHour = trinidadCivilHour(new Date(timestamp));
+  if (targetHour == null) return null;
   for (const [candidate, value] of forecasts) {
-    if (new Date(candidate * 60 * 60 * 1000).getHours() === targetHour) {
+    if (trinidadCivilHour(new Date(candidate * 60 * 60 * 1000)) === targetHour) {
       return value;
     }
   }
   return null;
+}
+
+const TRINIDAD_HOUR_FORMATTER = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "America/Port_of_Spain",
+  hour: "2-digit",
+  hourCycle: "h23",
+});
+
+function trinidadCivilHour(value: Date): number | null {
+  if (Number.isNaN(value.getTime())) return null;
+  const hour = Number.parseInt(TRINIDAD_HOUR_FORMATTER.format(value), 10);
+  return Number.isNaN(hour) ? null : hour;
 }
 
 function timestampHour(timestamp: string): number | null {

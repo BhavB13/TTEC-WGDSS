@@ -70,17 +70,46 @@ describe("ReplayLoadChart", () => {
       (dataset) => dataset.label === "Generation (TRA)",
     );
     const forecast = chartProps.data.datasets.find(
-      (dataset) => dataset.label === "Forecast demand",
+      (dataset) => dataset.label === "Forward forecast demand",
+    );
+    const priorForecast = chartProps.data.datasets.find(
+      (dataset) => dataset.label === "Previous-hour forecast",
     );
 
     expect(generation?.data.slice(0, 3)).toEqual([825, 835, null]);
-    expect(forecast?.data.slice(0, 3)).toEqual([800, 810, 820]);
+    expect(forecast?.data.slice(0, 8)).toEqual([
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+    ]);
+    expect(forecast?.data[8]).toBe(875);
     expect(forecast?.data[9]).toBe(890);
+    expect(priorForecast?.data.slice(0, 10)).toEqual([
+      798,
+      808,
+      818,
+      828,
+      838,
+      848,
+      858,
+      868,
+      878,
+      null,
+    ]);
     expect(screen.getByText(/Observed through 8 am/i)).toBeInTheDocument();
+    expect(screen.getByText(/Elapsed \+1h MAE 3.0 MW/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/validation MAE/i),
+    ).toBeInTheDocument();
     expect(
       screen.getByLabelText("Load forecast chart key"),
     ).toHaveTextContent(
-      "90% forecast rangeForecast demandHistorical averageActual demandGeneration (TRA)Temperature · observed / forecast",
+      "90% forecast rangeForward forecastPrevious-hour forecastHistorical averageActual demandGeneration (TRA)Temperature · observed / forecast",
     );
 
     const observedTemperature = chartProps.data.datasets.find(
@@ -159,10 +188,27 @@ describe("ReplayLoadChart", () => {
     ).toBe(false);
     expect(
       options.options.plugins.tooltip.callbacks.afterLabel({
-        dataset: { label: "Forecast demand" },
-        dataIndex: 0,
+        dataset: { label: "Forward forecast demand" },
+        dataIndex: 9,
       }),
-    ).toEqual(["90% forecast range: 780 MW to 820 MW"]);
+    ).toEqual(["90% forecast range: 870 MW to 910 MW"]);
+    expect(
+      options.options.plugins.tooltip.callbacks.afterLabel({
+        dataset: { label: "Forward forecast demand" },
+        dataIndex: 8,
+      }),
+    ).toEqual(["Forecast origin: latest observed demand"]);
+    const priorForecastDetails =
+      options.options.plugins.tooltip.callbacks.afterLabel({
+        dataset: { label: "Previous-hour forecast" },
+        dataIndex: 7,
+      });
+    expect(priorForecastDetails[0]).toMatch(/^Issued at /);
+    expect(priorForecastDetails.slice(1)).toEqual([
+      "Error vs actual: +3.0 MW",
+      "Model: LoadStateWeatherEnsemble",
+      "Cutoff-safe reconstruction with frozen model",
+    ]);
     expect(
       options.options.plugins.tooltip.callbacks.label({
         dataset: { label: "Observed temperature" },
