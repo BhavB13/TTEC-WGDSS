@@ -32,8 +32,13 @@ from app.services.demand_forecast_model_service import (
     _prepare_model_data,
     _walk_forward_splits,
 )
+from app.services.demand_forecast_baselines import seasonal_naive_weekly_forecast
 
-ARTIFACT_SCHEMA = "wgdss-frozen-demand-model-v2"
+ARTIFACT_SCHEMA_V2 = "wgdss-frozen-demand-model-v2"
+ARTIFACT_SCHEMA = "wgdss-frozen-demand-model-v3"
+REPRODUCIBLE_SINGLE_ROW_BASELINES = {
+    "seasonal_naive_weekly": seasonal_naive_weekly_forecast,
+}
 
 
 @dataclass(frozen=True)
@@ -84,9 +89,17 @@ class FrozenModelArtifactService:
                 not in {"SCADA_DEGRADED", "BAD", "INACTIVE"}
             ]
             result = releases.get(horizon)
+            if result is None:
+                continue
+            if result.quality_status.startswith("BASELINE_ACTIVE"):
+                horizon_models[horizon] = self._baseline_horizon_entry(
+                    horizon,
+                    horizon_rows,
+                    result,
+                )
+                continue
             if (
-                result is None
-                or not result.quality_status.startswith("ML_ACTIVE")
+                not result.quality_status.startswith("ML_ACTIVE")
                 or not result.ml_beats_baseline
             ):
                 continue
@@ -207,6 +220,66 @@ class FrozenModelArtifactService:
             "training_end_at": artifact["training_end_at"],
             "training_row_count": len(rows),
             "horizons": sorted(horizon_models),
+        }
+
+    def _baseline_horizon_entry(
+        self,
+        horizon: int,
+        horizon_rows: list[ForecastTrainingRow],
+        result: DemandForecastResult,
+    ) -> dict[str, Any]:
+        """Serialize only a baseline that can be computed from one inference row."""
+
+        baseline_name = result.model_name
+        baseline = REPRODUCIBLE_SINGLE_ROW_BASELINES.get(baseline_name)
+        if baseline is None:
+            raise ValueError(
+                f"Baseline-active +{horizon}h method {baseline_name!r} cannot be "
+                "reproduced from a single ForecastTrainingRow"
+            )
+        if not horizon_rows:
+            raise ValueError(f"Baseline-active +{horizon}h has no usable training rows")
+
+        split_index = max(1, int(len(horizon_rows) * 0.8))
+        if split_index >= len(horizon_rows):
+            split_index = len(horizon_rows) - 1
+        train_rows = horizon_rows[:split_index]
+        if not train_rows:
+            raise ValueError(f"Baseline-active +{horizon}h has insufficient training rows")
+        validation_actual, validation_predictions = (
+            self.model_service._walk_forward_baseline_predictions(train_rows)
+        )
+        values = validation_predictions.get(baseline_name)
+        if not values:
+            raise ValueError(
+                f"Baseline-active +{horizon}h {baseline_name!r} has no calibration "
+                "residuals"
+            )
+        bias = _median_residual(validation_actual, values)
+        calibration_residuals = [
+            observed - (predicted + bias)
+            for observed, predicted in zip(validation_actual, values)
+        ]
+        if not calibration_residuals:
+            raise ValueError(
+                f"Baseline-active +{horizon}h {baseline_name!r} has no calibration "
+                "residuals"
+            )
+        return {
+            "entry_type": "baseline",
+            "baseline_name": baseline_name,
+            "validation_bias_mw": bias,
+            "calibration_residuals": calibration_residuals,
+            "residual_std_mw": float(result.forecast_uncertainty_mw),
+            "holdout_metrics": {
+                "mae": result.mae,
+                "rmse": result.rmse,
+                "mape": result.mape,
+                "residual_std": result.residual_std,
+            },
+            "selection_evidence": json.loads(result.candidate_metrics or "{}"),
+            "ml_beats_baseline": False,
+            "selected_baseline_name": result.baseline_name,
         }
 
     def _training_rows(self) -> list[ForecastTrainingRow]:

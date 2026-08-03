@@ -589,6 +589,12 @@ class DemoReplayService:
     ) -> list[ScadaReplayForecastResult]:
         if not isinstance(observation, _ScadaReplayObservation):
             return []
+        artifact_path = settings.FROZEN_DEMAND_MODEL_ARTIFACT_PATH.strip()
+        artifact_metadata = FrozenSnapshotModelService(
+            artifact_path or None
+        ).metadata()
+        if artifact_metadata.status != "READY" or not artifact_metadata.artifact_hash:
+            return []
         source_cursor = _local_naive(observation.source_timestamp)
         rows = list(
             session.scalars(
@@ -609,6 +615,8 @@ class DemoReplayService:
                 and _local_naive(row.training_end_at)
                 <= datetime.fromisoformat(settings.MODEL_TRAINING_END_DATE)
                 .replace(hour=23, minute=59, second=59)
+                and _json_object(row.candidate_metrics).get("artifact_hash")
+                == artifact_metadata.artifact_hash
             ):
                 valid.append(row)
         return valid if {row.horizon_hours for row in valid} == set(range(1, 7)) else []

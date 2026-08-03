@@ -27,13 +27,16 @@ from app.services.demand_forecast_model_service import (
     _load_state_anchor,
 )
 from app.services.frozen_model_artifact_service import (
-    ARTIFACT_SCHEMA as ARTIFACT_SCHEMA_V2,
+    ARTIFACT_SCHEMA as ARTIFACT_SCHEMA_V3,
+    ARTIFACT_SCHEMA_V2,
 )
+from app.services.demand_forecast_baselines import seasonal_naive_weekly_forecast
+from app.services.demand_forecast_model_service import _empirical_prediction_interval
 from app.services.similar_period_service import similar_period_forecast
 from app.services.trinidad_time import local_naive
 
 
-ARTIFACT_SCHEMA = "wgdss-frozen-demand-model-v1"
+ARTIFACT_SCHEMA_V1 = "wgdss-frozen-demand-model-v1"
 LATEST_ALLOWED_TRAINING_DATE = datetime.fromisoformat("2026-05-31T23:59:59")
 
 
@@ -106,7 +109,7 @@ class FrozenSnapshotModelService:
         training_end = _parse_datetime(artifact.get("training_end_at"))
         warnings: list[str] = []
         status = "READY"
-        if artifact.get("schema_version") not in {ARTIFACT_SCHEMA, ARTIFACT_SCHEMA_V2}:
+        if artifact.get("schema_version") not in {ARTIFACT_SCHEMA_V1, ARTIFACT_SCHEMA_V2, ARTIFACT_SCHEMA_V3}:
             status = "INVALID_ARTIFACT"
             warnings.append("Unsupported frozen-model artifact schema")
         if training_end is None or _naive(training_end) > LATEST_ALLOWED_TRAINING_DATE:
@@ -115,8 +118,8 @@ class FrozenSnapshotModelService:
         if bool(artifact.get("snapshot_used_for_training")):
             status = "LEAKAGE_GUARD_FAILED"
             warnings.append("Artifact metadata says the snapshot entered training")
-        if artifact.get("schema_version") == ARTIFACT_SCHEMA_V2:
-            manifest_warnings = _validate_v2_manifest(artifact)
+        if artifact.get("schema_version") in {ARTIFACT_SCHEMA_V2, ARTIFACT_SCHEMA_V3}:
+            manifest_warnings = _validate_manifest(artifact)
             if manifest_warnings and status == "READY":
                 status = "INVALID_ARTIFACT"
             warnings.extend(manifest_warnings)
@@ -166,8 +169,8 @@ class FrozenSnapshotModelService:
         if metadata.status != "READY":
             return metadata, {}
         artifact = self._load()
-        if artifact.get("schema_version") != ARTIFACT_SCHEMA_V2:
-            metadata.warnings.append("Canonical row inference requires v2 artifact")
+        if artifact.get("schema_version") not in {ARTIFACT_SCHEMA_V2, ARTIFACT_SCHEMA_V3}:
+            metadata.warnings.append("Canonical row inference requires v2 or v3 artifact")
             return metadata, {}
         horizon_models = artifact.get("horizon_models") or {}
         grouped: dict[
@@ -182,6 +185,15 @@ class FrozenSnapshotModelService:
             entry = horizon_models.get(horizon) or horizon_models.get(str(horizon))
             if not isinstance(entry, dict):
                 metadata.warnings.append(f"No fitted model for +{horizon}h")
+                continue
+            if entry.get("entry_type") == "baseline":
+                self._predict_baseline_rows(
+                    metadata,
+                    horizon,
+                    entry,
+                    keyed_rows,
+                    forecasts,
+                )
                 continue
             estimator = entry.get("estimator")
             transform = entry.get("transform")
@@ -257,6 +269,67 @@ class FrozenSnapshotModelService:
                 )
         return metadata, forecasts
 
+    def _predict_baseline_rows(
+        self,
+        metadata: FrozenModelMetadata,
+        horizon: int,
+        entry: dict[str, Any],
+        keyed_rows: list[tuple[Hashable, ForecastTrainingRow]],
+        forecasts: dict[Hashable, ExperimentalForecastPoint],
+    ) -> None:
+        baseline_name = entry.get("baseline_name")
+        if baseline_name != "seasonal_naive_weekly":
+            metadata.warnings.append(
+                f"Baseline +{horizon}h method {baseline_name!r} cannot be reproduced "
+                "from a single row"
+            )
+            return
+        sigma = max(0.0, float(entry.get("residual_std_mw", 0.0)))
+        holdout_metrics = entry.get("holdout_metrics")
+        holdout_metrics = holdout_metrics if isinstance(holdout_metrics, dict) else {}
+        selection_evidence = entry.get("selection_evidence")
+        selection_evidence = (
+            selection_evidence if isinstance(selection_evidence, dict) else {}
+        )
+        residuals = tuple(float(value) for value in entry.get("calibration_residuals") or [])
+        bias = float(entry.get("validation_bias_mw", 0.0))
+        for key, row in keyed_rows:
+            raw_prediction = seasonal_naive_weekly_forecast(row)
+            if raw_prediction is None:
+                metadata.warnings.append(
+                    f"Baseline +{horizon}h seasonal_naive_weekly requires a weekly lag"
+                )
+                continue
+            prediction = max(0.0, float(raw_prediction) + bias)
+            lower, upper = _empirical_prediction_interval(
+                prediction,
+                residuals,
+                minimum_half_width=1.645 * sigma,
+            )
+            forecasts[key] = ExperimentalForecastPoint(
+                horizon_hours=horizon,
+                forecast_timestamp=row.target_timestamp,
+                forecast_demand_mw=round(prediction, 2),
+                uncertainty_mw=round(sigma, 2),
+                lower_bound_mw=round(lower, 2),
+                upper_bound_mw=round(upper, 2),
+                model_name=baseline_name,
+                model_version=metadata.model_version or "unknown",
+                status="MODEL_INFERENCE",
+                input_quality=row.source_quality_status,
+                validation_mae_mw=_optional_float(holdout_metrics.get("mae")),
+                validation_rmse_mw=_optional_float(holdout_metrics.get("rmse")),
+                validation_mape_percent=_optional_float(holdout_metrics.get("mape")),
+                validation_residual_std_mw=_optional_float(
+                    holdout_metrics.get("residual_std")
+                ),
+                selection_evidence=selection_evidence,
+                reasons=[
+                    "Frozen baseline-active seasonal_naive_weekly method",
+                    "No fit or preprocessing mutation during inference",
+                ],
+            )
+
     def _load(self) -> dict[str, Any]:
         if self.artifact_path is None:
             raise FileNotFoundError("Frozen model artifact path is not configured")
@@ -304,7 +377,7 @@ def _load_artifact(path: str, _size: int, _mtime_ns: int) -> dict[str, Any]:
     return artifact
 
 
-def _validate_v2_manifest(artifact: dict[str, Any]) -> list[str]:
+def _validate_manifest(artifact: dict[str, Any]) -> list[str]:
     warnings: list[str] = []
     if artifact.get("model_version") != MODEL_VERSION:
         warnings.append("Artifact model version does not match the running inference code")
@@ -348,6 +421,9 @@ def _validate_v2_manifest(artifact: dict[str, Any]) -> list[str]:
         entry = horizon_models.get(horizon) or horizon_models.get(str(horizon))
         if not isinstance(entry, dict):
             warnings.append(f"Artifact +{horizon}h fitted state is missing")
+            continue
+        if entry.get("entry_type") == "baseline":
+            _validate_baseline_entry(warnings, horizon, entry)
             continue
         estimator = entry.get("estimator")
         transform = entry.get("transform")
@@ -416,6 +492,60 @@ def _validate_v2_manifest(artifact: dict[str, Any]) -> list[str]:
                 f"Artifact +{horizon}h baseline comparison evidence is invalid"
             )
     return warnings
+
+
+def _validate_baseline_entry(
+    warnings: list[str],
+    horizon: int,
+    entry: dict[str, Any],
+) -> None:
+    if entry.get("baseline_name") != "seasonal_naive_weekly":
+        warnings.append(
+            f"Artifact +{horizon}h baseline cannot be reproduced from a single row"
+        )
+    try:
+        bias = float(entry.get("validation_bias_mw"))
+    except (TypeError, ValueError):
+        bias = float("nan")
+    if not math.isfinite(bias):
+        warnings.append(f"Artifact +{horizon}h baseline bias correction is invalid")
+    residuals = entry.get("calibration_residuals")
+    if not isinstance(residuals, list) or not residuals:
+        warnings.append(f"Artifact +{horizon}h baseline calibration residuals are missing")
+    else:
+        try:
+            residual_values = [float(value) for value in residuals]
+        except (TypeError, ValueError):
+            residual_values = []
+        if not residual_values or any(
+            not math.isfinite(value) for value in residual_values
+        ):
+            warnings.append(
+                f"Artifact +{horizon}h baseline calibration residuals are invalid"
+            )
+    try:
+        sigma = float(entry.get("residual_std_mw"))
+    except (TypeError, ValueError):
+        sigma = float("nan")
+    if not math.isfinite(sigma) or sigma <= 0:
+        warnings.append(f"Artifact +{horizon}h uncertainty calibration is invalid")
+    holdout_metrics = entry.get("holdout_metrics")
+    if not isinstance(holdout_metrics, dict):
+        warnings.append(f"Artifact +{horizon}h holdout evidence is missing")
+    else:
+        for metric_name in ("mae", "rmse", "mape", "residual_std"):
+            try:
+                metric = float(holdout_metrics.get(metric_name))
+            except (TypeError, ValueError):
+                metric = float("nan")
+            if not math.isfinite(metric) or metric < 0:
+                warnings.append(
+                    f"Artifact +{horizon}h holdout {metric_name} is invalid"
+                )
+    if entry.get("ml_beats_baseline") is not False:
+        warnings.append(f"Artifact +{horizon}h baseline must not claim ML won")
+    if not isinstance(entry.get("selected_baseline_name"), str):
+        warnings.append(f"Artifact +{horizon}h selected baseline name is missing")
 
 
 def _optional_float(value: object) -> float | None:

@@ -1,10 +1,12 @@
 from datetime import datetime, timedelta
 
+import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from app.models.base import Base
 from app.models.demand_forecast import DemandForecastResult
+from app.models.demand_forecast import ForecastTrainingRow
 from app.models.scada import ScadaImportRun, ScadaRawMeasurement
 from app.services.frozen_model_artifact_service import FrozenModelArtifactService
 
@@ -105,6 +107,30 @@ def test_artifact_training_hashes_exclude_post_cutoff_imports(tmp_path):
     )._training_source_hashes()
 
     assert hashes == ["training-hash"]
+
+
+def test_export_refuses_baseline_that_needs_reference_history(tmp_path, monkeypatch):
+    row = ForecastTrainingRow(
+        feature_timestamp=datetime(2026, 5, 1, 10),
+        horizon_hours=1,
+        target_timestamp=datetime(2026, 5, 1, 11),
+        target_demand_mw=1000.0,
+        current_demand_mw=990.0,
+        hour_of_day=10,
+        day_of_week=0,
+        source_quality_status="GOOD",
+    )
+    result = _release(1, datetime(2026, 6, 1), 1000.0)
+    result.model_name = "similar_periods"
+    result.baseline_name = "similar_periods"
+    result.quality_status = "BASELINE_ACTIVE"
+    result.ml_beats_baseline = False
+    service = FrozenModelArtifactService()
+    monkeypatch.setattr(service, "_training_rows", lambda: [row])
+    monkeypatch.setattr(service, "_released_results", lambda: {1: result})
+
+    with pytest.raises(ValueError, match="cannot be reproduced from a single ForecastTrainingRow"):
+        service.export(tmp_path / "refused.joblib")
 
 
 def _measurement(

@@ -83,6 +83,31 @@ def _valid_v2_artifact(row: ForecastTrainingRow) -> dict[str, object]:
     }
 
 
+def _valid_v3_baseline_artifact(row: ForecastTrainingRow) -> dict[str, object]:
+    artifact = _valid_v2_artifact(row)
+    artifact["schema_version"] = "wgdss-frozen-demand-model-v3"
+    artifact["horizon_models"] = {
+        horizon: {
+            "entry_type": "baseline",
+            "baseline_name": "seasonal_naive_weekly",
+            "validation_bias_mw": 2.5,
+            "calibration_residuals": [-4.0, 3.0, 5.0],
+            "residual_std_mw": 10.0,
+            "holdout_metrics": {
+                "mae": 26.14,
+                "rmse": 30.0,
+                "mape": 2.0,
+                "residual_std": 9.0,
+            },
+            "selection_evidence": {"baseline_seasonal_naive_weekly": {}},
+            "ml_beats_baseline": False,
+            "selected_baseline_name": "seasonal_naive_weekly",
+        }
+        for horizon in range(1, 7)
+    }
+    return artifact
+
+
 def test_missing_artifact_fails_closed_without_refit(tmp_path: Path):
     service = FrozenSnapshotModelService(tmp_path / "missing.joblib")
     metadata, forecasts = service.predict_rows({})
@@ -114,6 +139,30 @@ def test_v2_artifact_uses_frozen_transform_for_canonical_row(tmp_path: Path):
     assert forecasts[0].forecast_timestamp == row.target_timestamp
     assert forecasts[0].validation_mae_mw == 8.0
     assert len(_feature_vector(row, transform)) == len(MODEL_VECTOR_FEATURE_NAMES)
+
+
+def test_v3_baseline_horizon_round_trips_through_inference(tmp_path: Path):
+    row = ForecastTrainingRow(
+        feature_timestamp=datetime(2026, 6, 1, 10),
+        horizon_hours=3,
+        target_timestamp=datetime(2026, 6, 1, 13),
+        target_demand_mw=1010.0,
+        current_demand_mw=1000.0,
+        target_lag_168h_demand_mw=990.0,
+        lag_168h_demand_mw=980.0,
+        hour_of_day=10,
+        day_of_week=0,
+        source_quality_status="GOOD",
+    )
+    path = tmp_path / "baseline-v3.joblib"
+    joblib.dump(_valid_v3_baseline_artifact(row), path)
+
+    metadata, forecasts = FrozenSnapshotModelService(path).predict_rows({3: row})
+
+    assert metadata.status == "READY"
+    assert forecasts[0].forecast_demand_mw == 992.5
+    assert forecasts[0].validation_mae_mw == 26.14
+    assert forecasts[0].model_name == "seasonal_naive_weekly"
 
 
 def test_v2_artifact_vectorizes_independent_as_of_rows(tmp_path: Path):

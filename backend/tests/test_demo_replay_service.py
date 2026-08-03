@@ -12,9 +12,11 @@ from app.models.demo_replay import DemoObservation, DemoReplayState
 from app.models.demand_forecast import ScadaReplayForecastResult
 from app.models.scada import ScadaGridSnapshot
 from app.models.weather import Weather
+from app.core.config import settings
 from app.providers.open_meteo_replay_provider import ArchivedForecastResult
 from app.schemas.replay import ReplayControlRequest
 from app.services.demo_replay_service import DemoReplayService
+from app.services.frozen_snapshot_model_service import FrozenSnapshotModelService
 
 
 class UnavailableReplayWeatherProvider:
@@ -519,6 +521,9 @@ def test_june_scada_overlay_maps_completed_interval_without_future_leakage(tmp_p
                 )
             )
         source_cursor = datetime(2026, 6, 15, 10)
+        release_hash = FrozenSnapshotModelService(
+            settings.FROZEN_DEMAND_MODEL_ARTIFACT_PATH
+        ).metadata().artifact_hash
         for horizon in range(1, 7):
             demand = 1100.0 + 11.0 * horizon
             session.add(
@@ -547,7 +552,7 @@ def test_june_scada_overlay_maps_completed_interval_without_future_leakage(tmp_p
                     test_row_count=63,
                     candidate_metrics=(
                         '{"active": {"model": "HistGradientBoostingRegressor"},'
-                        '"artifact_hash": "test-release",'
+                        f'"artifact_hash": "{release_hash}",'
                         '"data_mode": "HISTORICAL_REPLAY"}'
                     ),
                     training_start_at=datetime(2025, 10, 1),
