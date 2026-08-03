@@ -39,7 +39,7 @@ export default function RecommendationCard({
       </div>
 
       <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-center shadow-inner shadow-black/20">
-        <p className="text-[10px] uppercase tracking-[0.16em] text-slate-400">
+        <p className="text-[11px] uppercase tracking-[0.16em] text-slate-400">
           Action
         </p>
         <p className="mt-2 break-words text-[0.98rem] font-semibold leading-tight text-white">
@@ -91,7 +91,7 @@ function Metric({
 }) {
   return (
     <div className="flex min-h-[3.75rem] flex-col items-center justify-center rounded-lg border border-slate-800 bg-slate-950/60 px-2.5 py-2 text-center shadow-inner shadow-black/20">
-      <p className="text-[10px] uppercase tracking-[0.12em] text-slate-400">{label}</p>
+      <p className="text-[11px] uppercase tracking-[0.12em] text-slate-400">{label}</p>
       <p className={`mt-1 font-semibold leading-snug text-white ${compact ? "break-words text-[0.85rem]" : "text-[0.9rem]"}`}>
         {value}
       </p>

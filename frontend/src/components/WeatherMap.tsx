@@ -307,7 +307,7 @@ function WindDirectionMarker({
             degrees
           </p>
           <p>{windSpeedKmh.toFixed(1)} km/h</p>
-          <p className="text-slate-500">Live source: {providerName}</p>
+          <p className="text-slate-400">Live source: {providerName}</p>
         </div>
       </Popup>
     </Marker>
@@ -373,8 +373,8 @@ function WeatherSamplingNetwork({
                 Demand-exposure weight:{" "}
                 {sample.effective_weight_percent.toFixed(1)}%
               </p>
-              <p className="text-slate-500">{sample.notes}</p>
-              <p className="text-slate-500">
+              <p className="text-slate-400">{sample.notes}</p>
+              <p className="text-slate-400">
                 Live display source: {sample.provider_name}
               </p>
             </div>
@@ -537,15 +537,15 @@ export default function WeatherMap({
         </div>
         <div className="flex shrink-0 flex-wrap justify-end gap-1">
           {temperatureAggregation ? (
-            <span className="rounded-full border border-amber-400/30 bg-amber-500/10 px-2 py-1 text-[9px] font-semibold text-amber-100">
+            <span className="rounded-full border border-amber-400/30 bg-amber-500/10 px-2 py-1 text-[11px] font-semibold text-amber-100">
               T&amp;T avg {temperatureAggregation.weighted_average_c.toFixed(1)}°C
             </span>
           ) : Number.isFinite(weather.temperature_c) ? (
-            <span className="rounded-full border border-amber-400/30 bg-amber-500/10 px-2 py-1 text-[9px] font-semibold text-amber-100">
+            <span className="rounded-full border border-amber-400/30 bg-amber-500/10 px-2 py-1 text-[11px] font-semibold text-amber-100">
               Recorded avg {weather.temperature_c.toFixed(1)}°C
             </span>
           ) : null}
-          <span className={`rounded-full border px-2 py-1 text-[9px] font-semibold ${
+          <span className={`rounded-full border px-2 py-1 text-[11px] font-semibold ${
             cloudImageryStatus === "degraded"
               ? "border-amber-400/35 bg-amber-500/10 text-amber-100"
               : "border-cyan-400/25 bg-cyan-500/10 text-cyan-100"
@@ -817,7 +817,7 @@ export default function WeatherMap({
                         <div className="space-y-2 text-sm">
                           <div>
                             <p className="font-semibold">{title}</p>
-                            <p className="text-slate-500">
+                            <p className="text-slate-400">
                               {storm.classification_label ?? storm.classification ?? "Storm"}
                               {storm.basin ? ` · ${storm.basin}` : ""}
                             </p>
@@ -911,7 +911,7 @@ export default function WeatherMap({
                 : "Wind flow temporarily unavailable"}
           </div>
         ) : null}
-        <details className="absolute bottom-8 left-2 z-[1001] max-w-[14rem] rounded-lg border border-slate-700/80 bg-slate-950/90 text-[10px] text-slate-200 shadow-lg backdrop-blur">
+        <details className="absolute bottom-8 left-2 z-[1001] max-w-[14rem] rounded-lg border border-slate-700/80 bg-slate-950/90 text-[11px] text-slate-200 shadow-lg backdrop-blur">
           <summary className="cursor-pointer list-none px-2.5 py-1.5 font-semibold text-cyan-100">
             Map key
           </summary>

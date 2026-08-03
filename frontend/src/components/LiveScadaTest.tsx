@@ -108,7 +108,7 @@ export default function LiveScadaTest() {
               <Badge text="Experimental" tone="amber" />
               <Badge text="Read only" tone="cyan" />
             </div>
-            <p className="mt-1 text-[10px] leading-snug text-slate-400">
+            <p className="mt-1 text-[11px] leading-snug text-slate-400">
               {session
                 ? "Immutable import · frozen-model inference · isolated from training and June replay"
                 : "Import an immutable OSI trend export and issue a forecast with the released model. No uploaded row enters training or the normal June replay database."}
@@ -126,7 +126,7 @@ export default function LiveScadaTest() {
                 }
               />
               <span className="min-w-0">
-                <span className="block text-[10px] uppercase tracking-wider text-slate-500">
+                <span className="block text-[11px] uppercase tracking-wider text-slate-400">
                   SCADA source
                 </span>
                 <span className="block truncate text-xs font-semibold text-slate-100">
@@ -195,7 +195,7 @@ export default function LiveScadaTest() {
             />
             Include weighted Trinidad weather when time-aligned
           </label>
-          <span className="ml-auto text-[10px] text-slate-500">
+          <span className="ml-auto text-[11px] text-slate-400">
             50 MB maximum · source archived by SHA-256
           </span>
         </div>
@@ -243,7 +243,7 @@ export default function LiveScadaTest() {
                 <div className="mt-2 grid grid-cols-3 gap-1 sm:grid-cols-6">
                   {session.accuracy.points.map((item) => (
                     <div key={item.horizon_hours} className="rounded-md bg-slate-950/70 p-2 text-center">
-                      <p className="text-[9px] uppercase text-slate-500">+{item.horizon_hours}h</p>
+                      <p className="text-[11px] uppercase text-slate-400">+{item.horizon_hours}h</p>
                       <p className="text-xs font-semibold text-white">
                         {item.error_mw >= 0 ? "+" : ""}{item.error_mw.toFixed(1)} MW
                       </p>
@@ -303,7 +303,7 @@ export default function LiveScadaTest() {
             <p className="font-semibold text-slate-200">
               {busy ? "Loading SCADA test bench..." : "No imported test session"}
             </p>
-            <p className="mt-2 text-sm text-slate-500">
+            <p className="mt-2 text-sm text-slate-400">
               Choose a trend-export file to test the frozen load model.
             </p>
           </div>
@@ -465,7 +465,7 @@ function Panel({ title, children }: { title: string; children: ReactNode }) {
 function Row({ label, value }: { label: string; value: string }) {
   return (
     <div className="grid grid-cols-[7rem_minmax(0,1fr)] gap-2 border-b border-slate-800 py-1.5 text-xs last:border-0">
-      <span className="text-slate-500">{label}</span>
+      <span className="text-slate-400">{label}</span>
       <span className="min-w-0 break-words text-right text-slate-200">{value}</span>
     </div>
   );
@@ -484,7 +484,7 @@ function Metric({
 }) {
   return (
     <div className="min-w-0 rounded-xl border border-slate-800 bg-slate-900/70 p-2.5 text-center">
-      <p className="text-[9px] uppercase tracking-wider text-slate-500">{label}</p>
+      <p className="text-[11px] uppercase tracking-wider text-slate-400">{label}</p>
       <p className="mt-1 truncate text-base font-semibold text-white">
         {value == null ? fallback : `${value.toFixed(1)} ${unit}`}
       </p>
@@ -495,7 +495,7 @@ function Metric({
 function SmallMetric({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-lg border border-slate-800 bg-slate-950/65 p-2 text-center">
-      <p className="text-[9px] uppercase tracking-wider text-slate-500">{label}</p>
+      <p className="text-[11px] uppercase tracking-wider text-slate-400">{label}</p>
       <p className="mt-1 text-sm font-semibold text-white">{value}</p>
     </div>
   );
@@ -513,7 +513,7 @@ function Badge({
       ? "border-amber-400/35 bg-amber-500/10 text-amber-200"
       : "border-cyan-400/30 bg-cyan-500/10 text-cyan-100";
   return (
-    <span className={`rounded-full border px-2 py-0.5 text-[9px] font-bold uppercase ${classes}`}>
+    <span className={`rounded-full border px-2 py-0.5 text-[11px] font-bold uppercase ${classes}`}>
       {text}
     </span>
   );

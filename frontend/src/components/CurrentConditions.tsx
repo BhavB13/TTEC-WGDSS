@@ -58,7 +58,7 @@ export default function CurrentConditions({
         ) : null}
       </div>
       <a
-        className="mt-1 text-center text-[10px] text-slate-500 hover:text-cyan-300"
+        className="mt-1 text-center text-[11px] text-slate-400 hover:text-cyan-300"
         href="https://creativecommons.org/licenses/by/4.0/"
         target="_blank"
         rel="noreferrer"
@@ -78,7 +78,7 @@ function Metric({
 }) {
   return (
     <div className="flex min-h-[3.5rem] flex-col items-center justify-center rounded-lg border border-slate-800 bg-slate-950/60 px-2 py-1.5 text-center shadow-inner shadow-black/20">
-      <p className="text-[10px] uppercase tracking-[0.12em] text-slate-400">{label}</p>
+      <p className="text-[11px] uppercase tracking-[0.12em] text-slate-400">{label}</p>
       <p className="mt-1 min-w-0 break-words text-[0.84rem] font-semibold leading-snug text-white">{value}</p>
     </div>
   );

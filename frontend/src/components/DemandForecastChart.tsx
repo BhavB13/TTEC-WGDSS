@@ -458,7 +458,7 @@ export default function DemandForecastChart({
       {showSummary ? (
         <div className="mt-2 grid gap-2 sm:grid-cols-3">
           <div className="flex min-h-[3.25rem] flex-col items-center justify-center rounded-lg border border-slate-800 bg-slate-950/60 px-2.5 py-2 text-center shadow-inner shadow-black/20">
-            <p className="text-[10px] uppercase tracking-[0.12em] text-slate-400">Current</p>
+            <p className="text-[11px] uppercase tracking-[0.12em] text-slate-400">Current</p>
             <p className="mt-1 text-[0.86rem] font-semibold leading-tight text-white">
               {gridStatus.current_demand_mw.toFixed(0)} MW
             </p>
@@ -482,9 +482,9 @@ export default function DemandForecastChart({
                 },
               ]).map((summary) => (
             <div key={summary.label} className="flex min-h-[3.25rem] flex-col items-center justify-center rounded-lg border border-slate-800 bg-slate-950/60 px-2.5 py-2 text-center shadow-inner shadow-black/20">
-              <p className="text-[10px] uppercase tracking-[0.12em] text-slate-400">{summary.label}</p>
+              <p className="text-[11px] uppercase tracking-[0.12em] text-slate-400">{summary.label}</p>
               <p className="mt-1 text-[0.86rem] font-semibold leading-tight text-white">{summary.value}</p>
-              <p className="mt-0.5 text-[9px] text-slate-500">{summary.detail}</p>
+              <p className="mt-0.5 text-[11px] text-slate-400">{summary.detail}</p>
             </div>
           ))}
         </div>

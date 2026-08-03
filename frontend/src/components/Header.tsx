@@ -45,7 +45,7 @@ export default function Header({
     <header className="max-w-full overflow-x-hidden border-b border-cyan-500/10 bg-slate-950/95 px-3 py-1.5 text-slate-100 shadow-[0_0_32px_rgba(8,145,178,0.08)] backdrop-blur lg:px-4">
       <div className="mx-auto grid w-full min-w-0 max-w-[1920px] gap-2 lg:grid-cols-[minmax(20rem,0.85fr)_minmax(0,1.35fr)] lg:items-center">
         <div className="min-w-0">
-          <p className="hidden text-[9px] font-semibold uppercase tracking-[0.26em] text-cyan-300 sm:block">
+          <p className="hidden text-[11px] font-semibold uppercase tracking-[0.26em] text-cyan-300 sm:block">
             WGDSS Control Room
           </p>
           <h1 className="mt-0.5 max-w-full whitespace-normal text-lg font-semibold leading-tight text-white sm:text-xl">
@@ -56,7 +56,7 @@ export default function Header({
             {onThemeChange ? (
               <button
                 type="button"
-                className="shrink-0 rounded-md border border-slate-700 bg-slate-900/70 px-2 py-0.5 text-[9px] font-semibold text-slate-300 hover:border-cyan-400/40 hover:text-cyan-100"
+                className="shrink-0 rounded-md border border-slate-700 bg-slate-900/70 px-2 py-0.5 text-[11px] font-semibold text-slate-300 hover:border-cyan-400/40 hover:text-cyan-100"
                 onClick={() => onThemeChange(theme === "dark" ? "light" : "dark")}
                 aria-label={theme === "dark" ? "Use light theme" : "Use dark theme"}
               >
@@ -65,7 +65,7 @@ export default function Header({
             ) : null}
             {refreshError ? (
               <p
-                className="min-w-0 truncate text-[9px] font-medium text-amber-300"
+                className="min-w-0 truncate text-[11px] font-medium text-amber-300"
                 title={refreshError}
               >
                 Refresh delayed · showing last successful snapshot
@@ -136,7 +136,7 @@ function HeaderMetric({
 
   return (
     <div className={`flex min-h-[3.2rem] min-w-0 flex-col items-center justify-center rounded-lg border px-2 py-1.5 text-center shadow-[0_0_24px_rgba(8,145,178,0.06)] ${toneClasses[tone]}`}>
-      <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-300">
+      <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-300">
         {label}
       </p>
       <p className="mt-0.5 break-words text-[0.72rem] font-semibold leading-tight text-white sm:text-[0.78rem]">

@@ -442,7 +442,7 @@ export default function ReplayLoadChart({
               ? "Observed demand, previous-hour forecast, forward outlook, and TRA"
               : "Observed demand, previous-hour forecast, and forward outlook")}
           </h2>
-          <p className="mt-0.5 break-words text-[9px] leading-tight text-slate-400">
+          <p className="mt-0.5 break-words text-[11px] leading-tight text-slate-400">
             {metadata ??
               `${replay.summary.forecast_model} · validation MAE ${replay.summary.forecast_mae_mw.toFixed(1)} MW · ${replay.summary.training_rows} prior rows${
                 replay.summary.forecast_trained_through
@@ -453,16 +453,16 @@ export default function ReplayLoadChart({
         </div>
         <div className="flex shrink-0 flex-wrap justify-end gap-1">
           {presentBoundaryIndex >= 0 ? (
-            <span className="whitespace-nowrap rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2 py-1 text-[9px] font-semibold text-emerald-100">
+            <span className="whitespace-nowrap rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2 py-1 text-[11px] font-semibold text-emerald-100">
               Observed through {formatHour(points[presentBoundaryIndex].timestamp)}
             </span>
           ) : null}
           {priorHourMae != null ? (
-            <span className="whitespace-nowrap rounded-full border border-sky-500/25 bg-sky-500/10 px-2 py-1 text-[9px] font-semibold text-sky-100">
+            <span className="whitespace-nowrap rounded-full border border-sky-500/25 bg-sky-500/10 px-2 py-1 text-[11px] font-semibold text-sky-100">
               Elapsed +1h MAE {priorHourMae.toFixed(1)} MW
             </span>
           ) : null}
-          <span className="whitespace-nowrap rounded-full border border-cyan-500/25 bg-cyan-500/10 px-2 py-1 text-[9px] font-semibold text-cyan-100">
+          <span className="whitespace-nowrap rounded-full border border-cyan-500/25 bg-cyan-500/10 px-2 py-1 text-[11px] font-semibold text-cyan-100">
             Forecast peak {replay.summary.current_day_peak_forecast_mw.toFixed(0)} MW
           </span>
         </div>
@@ -714,7 +714,7 @@ function ChartKey({
   return (
     <div
       aria-label="Load forecast chart key"
-      className={`mt-1.5 grid w-full min-w-0 grid-cols-2 items-stretch gap-1 border-t border-slate-700/50 pt-1.5 text-[9px] font-medium text-slate-300 ${columnsClass}`}
+      className={`mt-1.5 grid w-full min-w-0 grid-cols-2 items-stretch gap-1 border-t border-slate-700/50 pt-1.5 text-[11px] font-medium text-slate-300 ${columnsClass}`}
     >
       <ChartKeyItem label="90% forecast range" variant="band" active={visible.range} onClick={() => onToggle("range")} />
       <ChartKeyItem label="Forward forecast" variant="forecast" active={visible.forecast} onClick={() => onToggle("forecast")} />

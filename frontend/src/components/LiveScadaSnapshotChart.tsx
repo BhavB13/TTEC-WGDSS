@@ -135,7 +135,7 @@ export default function LiveScadaSnapshotChart({
             Hourly overlap-weighted demand, TRA, and ambient temperature
           </p>
         </div>
-        <div className="text-right text-[10px] uppercase tracking-wider">
+        <div className="text-right text-[11px] uppercase tracking-wider">
           <p className="text-emerald-300">Alignment validated</p>
           <p className="mt-1 text-amber-300">Forecast accuracy pending later actuals</p>
         </div>

@@ -65,51 +65,58 @@ export default function ProbabilityGauge({
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-cyan-300">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-cyan-300">
             Generation Need
           </p>
           <h2 className="mt-0.5 text-[0.82rem] font-semibold leading-tight text-white">
             No-action exposure
           </h2>
         </div>
+        {/* Capacity status is the decision-relevant value on this panel and it
+            changes as the replay advances, so a change is announced rather
+            than only shown. */}
         <span
-          className={`max-w-[7rem] shrink-0 rounded-full border px-2 py-1 text-center text-[9px] font-semibold leading-tight ${palette.badge}`}
+          className={`max-w-[7rem] shrink-0 rounded-full border px-2 py-1 text-center text-[11px] font-semibold leading-tight ${palette.badge}`}
+          role="status"
+          aria-live="polite"
         >
           {probability.capacity_status}
         </span>
       </div>
 
-      <div className="grid min-h-0 flex-1 grid-cols-[minmax(5rem,0.9fr)_minmax(0,1.1fr)] items-center gap-1.5 py-0.5">
-        <div className="flex min-w-0 items-center justify-center">
-          <div className="relative flex h-[clamp(4.5rem,5.5vw,5.5rem)] w-[clamp(4.5rem,5.5vw,5.5rem)] shrink-0 items-center justify-center 2xl:h-36 2xl:w-36">
+      <div className="grid min-h-0 flex-1 grid-cols-[minmax(7rem,0.9fr)_minmax(0,1.1fr)] items-center gap-1.5 py-0.5">
+        {/* Only the value sits inside the ring. The caption previously shared
+            the centre, where the usable width is the inner chord rather than
+            the full box, so it wrapped onto two lines and ran into the stroke.
+            It now sits below the ring, and the ring is larger. */}
+        <div className="flex min-w-0 flex-col items-center justify-center gap-1.5">
+          <div className="relative flex h-[clamp(5.75rem,7vw,7rem)] w-[clamp(5.75rem,7vw,7rem)] shrink-0 items-center justify-center 2xl:h-36 2xl:w-36">
             <svg viewBox="0 0 140 140" className="h-full w-full -rotate-90">
               <circle
                 cx="70"
                 cy="70"
                 r={RADIUS}
                 className="fill-none stroke-slate-800"
-                strokeWidth="13"
+                strokeWidth="11"
               />
               <circle
                 cx="70"
                 cy="70"
                 r={RADIUS}
                 className={`fill-none ${palette.ring}`}
-                strokeWidth="13"
+                strokeWidth="11"
                 strokeLinecap="round"
                 strokeDasharray={CIRCUMFERENCE}
                 strokeDashoffset={progress}
               />
             </svg>
-            <div className="absolute px-2 text-center">
-              <p className="text-lg font-semibold leading-none text-white 2xl:text-2xl">
-                {available ? `${riskPercent.toFixed(1)}%` : "--"}
-              </p>
-              <p className="mt-1 text-[8px] uppercase tracking-[0.12em] text-slate-400">
-                Maximum need
-              </p>
-            </div>
+            <p className="absolute text-xl font-semibold leading-none tabular-nums text-white 2xl:text-3xl">
+              {available ? `${riskPercent.toFixed(1)}%` : "--"}
+            </p>
           </div>
+          <p className="text-center text-[11px] uppercase leading-tight tracking-[0.08em] text-slate-400">
+            Maximum need
+          </p>
         </div>
 
         <div className="grid min-w-0 gap-1">
@@ -130,7 +137,7 @@ export default function ProbabilityGauge({
 function GaugeMetric({ label, value }: { label: string; value: string }) {
   return (
     <div className="min-w-0 rounded-lg border border-slate-800 bg-slate-950/55 px-2 py-1 text-center 2xl:py-3">
-      <p className="truncate text-[8px] uppercase tracking-[0.1em] text-slate-500">
+      <p className="truncate text-[11px] uppercase tracking-[0.1em] text-slate-400">
         {label}
       </p>
       <p className="mt-0.5 truncate text-xs font-semibold text-slate-100 2xl:text-sm">

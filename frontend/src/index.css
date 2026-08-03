@@ -24,6 +24,18 @@ body {
   overflow: hidden;
 }
 
+/* No control carried a visible focus state, so keyboard navigation was
+   invisible. `:focus-visible` keeps this off pointer interaction. */
+:where(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid #22d3ee;
+  outline-offset: 2px;
+  border-radius: 0.375rem;
+}
+
+.theme-light :where(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline-color: #0e7490;
+}
+
 /* The map remains geographically true in both themes; the surrounding control
    surfaces adapt for bright operations rooms without changing live layer colors. */
 .theme-light {
@@ -52,6 +64,79 @@ body {
 .theme-light [class*="border-slate-"],
 .theme-light [class*="border-cyan-500"] {
   border-color: rgba(100, 116, 139, 0.38) !important;
+}
+
+/* Pale accent tints are chosen for dark panels. On the light surfaces above
+   they fall to roughly 1.1:1 against the background, which is effectively
+   invisible. Each family is remapped to a dark tint of the same hue so the
+   status colour still carries its meaning while meeting contrast. */
+.theme-light [class*="text-cyan-50"],
+.theme-light [class*="text-cyan-100"],
+.theme-light [class*="text-cyan-200"],
+.theme-light [class*="text-cyan-300"] {
+  color: #155e75 !important;
+}
+
+.theme-light [class*="text-sky-100"],
+.theme-light [class*="text-sky-200"],
+.theme-light [class*="text-sky-300"] {
+  color: #075985 !important;
+}
+
+.theme-light [class*="text-emerald-100"],
+.theme-light [class*="text-emerald-200"],
+.theme-light [class*="text-emerald-300"] {
+  color: #065f46 !important;
+}
+
+.theme-light [class*="text-amber-100"],
+.theme-light [class*="text-amber-200"],
+.theme-light [class*="text-amber-300"],
+.theme-light [class*="text-amber-400"] {
+  color: #92400e !important;
+}
+
+.theme-light [class*="text-rose-100"],
+.theme-light [class*="text-rose-200"],
+.theme-light [class*="text-rose-300"] {
+  color: #9f1239 !important;
+}
+
+/* These two surfaces set dark backgrounds in raw CSS rather than through
+   `bg-slate-*` utilities, so the class-based light overrides above never
+   matched them. They stayed dark while surrounding panels turned light, which
+   is what left the mode bar unreadable in this theme. */
+.theme-light .dashboard-workspace {
+  background: rgba(255, 255, 255, 0.72);
+}
+
+.theme-light .mode-bar {
+  background: rgba(255, 255, 255, 0.88);
+}
+
+.theme-light .day-navigation-controls button,
+.theme-light .day-navigation-controls input,
+.theme-light .chart-series-controls button {
+  background: rgba(255, 255, 255, 0.95);
+  color: #0f172a;
+}
+
+.theme-light .day-navigation-controls label {
+  color: #475569;
+}
+
+/* The mode bar sets these colours directly rather than through utilities. */
+.theme-light .mode-evidence {
+  color: #475569;
+}
+
+.theme-light .mode-evidence strong,
+.theme-light .mode-evidence.replay-day strong {
+  color: #155e75;
+}
+
+.theme-light .mode-evidence em {
+  color: #92400e;
 }
 
 .theme-light .leaflet-control-layers,
@@ -196,7 +281,7 @@ body {
   display: grid;
   gap: 0.1rem;
   color: #94a3b8;
-  font-size: 0.55rem;
+  font-size: 0.7rem;
   text-transform: uppercase;
   letter-spacing: 0.08em;
 }
@@ -205,7 +290,7 @@ body {
 .day-navigation-controls input {
   min-height: 1.9rem;
   padding: 0.28rem 0.5rem;
-  font-size: 0.65rem;
+  font-size: 0.7rem;
 }
 
 .day-navigation-controls button:hover:not(:disabled),
@@ -227,7 +312,7 @@ body {
   justify-content: flex-end;
   gap: 0.25rem 0.65rem;
   color: #94a3b8;
-  font-size: 0.62rem;
+  font-size: 0.7rem;
 }
 
 .mode-evidence strong {
@@ -235,16 +320,18 @@ body {
   letter-spacing: 0.08em;
 }
 
+/* The provenance notice states the active data source and the valid five-tag
+   window. It must never be truncated: the date window is the operator's
+   evidence boundary. It wraps instead of ellipsising. */
 .mode-evidence em {
   min-width: 8rem;
-  max-width: min(32rem, 45%);
-  flex: 0 1 auto;
-  overflow: hidden;
+  max-width: 100%;
+  flex: 1 1 100%;
   color: #fbbf24;
   font-style: normal;
   text-align: right;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .mode-evidence .mode-source {
@@ -400,7 +487,7 @@ body {
   border-radius: 0.35rem 0 0 0;
   background: rgba(2, 12, 27, 0.82);
   color: #94a3b8;
-  font-size: 0.62rem;
+  font-size: 0.7rem;
   line-height: 1.25;
   backdrop-filter: blur(6px);
 }

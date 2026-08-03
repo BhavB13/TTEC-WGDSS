@@ -85,7 +85,7 @@ describe("Dashboard", () => {
         "2025 hourly SCADA + weather demonstration · 9/720 records · 1.1%",
       ),
     ).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Weather" }));
+    await user.click(screen.getByRole("tab", { name: "Weather" }));
     expect(screen.getByText("Active Weather")).toBeInTheDocument();
     await waitFor(() => expect(getLiveWeatherDisplay).toHaveBeenCalled());
 
@@ -118,16 +118,16 @@ describe("Dashboard", () => {
     render(<Dashboard />);
     await screen.findAllByText("950 MW");
 
-    await user.click(screen.getByRole("button", { name: "Operator Overview" }));
+    await user.click(screen.getByRole("tab", { name: "Operator Overview" }));
     expect(screen.getByText("Weather Drivers")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Next 60 Minutes" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Recommended Operating Posture" })).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Grid Operations" }));
+    await user.click(screen.getByRole("tab", { name: "Grid Operations" }));
     expect(screen.getByText("Station Dispatch")).toBeInTheDocument();
     expect(screen.getByText("Unit Readiness")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Weather" }));
+    await user.click(screen.getByRole("tab", { name: "Weather" }));
     expect(screen.getByText("Current Weather Conditions")).toBeInTheDocument();
     expect(screen.getByText("Next 6 Hours · Weather + Demand")).toBeInTheDocument();
     expect(screen.getAllByText("3 sources")).toHaveLength(6);
@@ -138,10 +138,10 @@ describe("Dashboard", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("Open-Meteo Best Match")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Demand Forecast" }));
+    await user.click(screen.getByRole("tab", { name: "Demand Forecast" }));
     expect(screen.getByTestId("demand-chart")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Risk Gauge" }));
+    await user.click(screen.getByRole("tab", { name: "Risk Gauge" }));
     expect(screen.getByTestId("probability-gauge")).toBeInTheDocument();
     expect(screen.getByTestId("risk-timeline")).toBeInTheDocument();
     expect(screen.getByText("Generation Need Evidence")).toBeInTheDocument();
@@ -153,7 +153,7 @@ describe("Dashboard", () => {
     expect(screen.getByText("Risk Reduction")).toBeInTheDocument();
     expect(screen.getByText("Risk Drivers")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Operational Guidance" }));
+    await user.click(screen.getByRole("tab", { name: "Operational Guidance" }));
     expect(
       screen.getByText("ADVISORY ONLY - MANUAL OPERATOR ACTION REQUIRED"),
     ).toBeInTheDocument();
@@ -179,7 +179,7 @@ describe("Dashboard", () => {
       }),
     );
 
-    await user.click(screen.getByRole("button", { name: "Analytics" }));
+    await user.click(screen.getByRole("tab", { name: "Analytics" }));
     expect(screen.getByText("Calibration Summary")).toBeInTheDocument();
     expect(screen.getByText("Forecast Assurance")).toBeInTheDocument();
     expect(screen.getByText(/Source \/ hour alignment:/i)).toBeInTheDocument();
@@ -275,9 +275,9 @@ describe("Dashboard", () => {
       expect.objectContaining({ liveSamplingEnabled: true }),
     );
 
-    await user.click(screen.getByRole("button", { name: "Demand Forecast" }));
+    await user.click(screen.getByRole("tab", { name: "Demand Forecast" }));
     expect(screen.queryByTestId("selected-day-chart")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Analytics" }));
+    await user.click(screen.getByRole("tab", { name: "Analytics" }));
     expect(screen.getByText(/HISTORICAL · AS-OF LIVE REPLAY/i)).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Return to Latest SCADA" }));

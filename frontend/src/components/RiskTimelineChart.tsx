@@ -295,21 +295,21 @@ export default function RiskTimelineChart({
     >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-cyan-300">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-cyan-300">
             Six-Hour Capacity Outlook
           </p>
           <h2 className="mt-0.5 text-sm font-semibold leading-tight text-white">
             Demand, TRA and reserve trajectory
           </h2>
         </div>
-        <span className="shrink-0 rounded-full border border-cyan-400/25 bg-cyan-500/10 px-2 py-1 text-[9px] font-semibold text-cyan-100">
+        <span className="shrink-0 rounded-full border border-cyan-400/25 bg-cyan-500/10 px-2 py-1 text-[11px] font-semibold text-cyan-100">
           {capacityPlan?.status === "AVAILABLE"
             ? `Risk ${capacityPlan.baseline_peak_risk_percent.toFixed(1)}% -> ${capacityPlan.post_plan_peak_risk_percent.toFixed(1)}%`
             : `Peak ${formatPeakHorizon(probability.peak_risk_horizon_minutes)}`}
         </span>
       </div>
 
-      <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 border-y border-slate-800/80 py-1 text-[9px] text-slate-400">
+      <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 border-y border-slate-800/80 py-1 text-[11px] text-slate-400">
         <TimelineLegend swatch="bg-cyan-400" label="Forecast demand" />
         <TimelineLegend
           swatch="border border-cyan-400/45 bg-cyan-400/10"

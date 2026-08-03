@@ -150,15 +150,27 @@ function DashboardContent() {
   // afterwards and overwrite the seeked day with the previous one.
   const requestSequenceRef = useRef(0);
 
+  // The snapshot endpoint runs frozen-model inference and can take longer than
+  // the replay poll interval. Without this guard the background poll issues a
+  // new request before the previous one returns, and the overlap compounds
+  // until the backend saturates. Operator-initiated loads are never skipped.
+  const inFlightRef = useRef(false);
+
   const loadSnapshot = useCallback(
     async (
       options: {
         forceRefresh?: boolean;
         showLoading?: boolean;
+        skipIfBusy?: boolean;
       } = {},
     ) => {
       const forceRefresh = options.forceRefresh ?? true;
       const showLoading = options.showLoading ?? true;
+      const skipIfBusy = options.skipIfBusy ?? false;
+
+      if (skipIfBusy && inFlightRef.current) {
+        return;
+      }
 
       if (showLoading) {
         setState("loading");
@@ -167,6 +179,7 @@ function DashboardContent() {
 
       const requestId = ++requestSequenceRef.current;
       const isCurrent = () => requestId === requestSequenceRef.current;
+      inFlightRef.current = true;
 
       try {
         const data = await getDashboardSnapshot({
@@ -199,6 +212,8 @@ function DashboardContent() {
               : "Background dashboard refresh failed",
           );
         }
+      } finally {
+        inFlightRef.current = false;
       }
     },
     [],
@@ -216,7 +231,11 @@ function DashboardContent() {
   useEffect(() => {
     const refreshInterval = window.setInterval(
       () => {
-        void loadSnapshot({ forceRefresh: false, showLoading: false });
+        void loadSnapshot({
+          forceRefresh: false,
+          showLoading: false,
+          skipIfBusy: true,
+        });
       },
       isReplayMode ? 5_000 : 5 * 60 * 1000,
     );
@@ -673,17 +692,36 @@ function TabBar({
 
   return (
     <div className="w-full min-w-0 max-w-full rounded-xl border border-slate-800 bg-slate-950/50 p-1">
-      <div className="grid min-w-0 grid-cols-4 gap-1 sm:grid-cols-8">
+      {/* Exposed as a real tablist so assistive technology announces the
+          selected workspace and left/right arrow keys move between them. */}
+      <div
+        role="tablist"
+        aria-label="Dashboard workspaces"
+        className="grid min-w-0 grid-cols-4 gap-1 sm:grid-cols-8"
+        onKeyDown={(event) => {
+          if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") {
+            return;
+          }
+          event.preventDefault();
+          const index = tabs.findIndex((item) => item.id === activeTab);
+          const offset = event.key === "ArrowRight" ? 1 : -1;
+          const next = tabs[(index + offset + tabs.length) % tabs.length];
+          onChange(next.id);
+        }}
+      >
       {tabs.map((tab) => {
         const selected = tab.id === activeTab;
         return (
           <button
             key={tab.id}
             type="button"
+            role="tab"
+            aria-selected={selected}
+            tabIndex={selected ? 0 : -1}
             onClick={() => onChange(tab.id)}
             title={tab.label}
             aria-label={tab.label}
-            className={`min-h-[2.25rem] rounded-lg border px-2 py-1.5 text-[10px] font-semibold leading-tight transition md:text-[11px] ${
+            className={`min-h-[2.25rem] rounded-lg border px-2 py-1.5 text-[11px] font-semibold leading-tight transition md:text-[11px] ${
               selected
                 ? "border-cyan-400/30 bg-cyan-500/18 text-cyan-100 shadow-inner shadow-cyan-500/10"
                 : "border-slate-700/70 bg-slate-900/65 text-slate-300 hover:border-slate-500 hover:bg-slate-900/90 hover:text-white"
@@ -833,7 +871,7 @@ function ReplayWeatherPanel({
           <MiniMetric label="Pressure" value={weather.pressure_hpa != null ? `${weather.pressure_hpa.toFixed(0)} hPa` : "--"} />
         </div>
         <div className="min-h-0 flex-1 overflow-auto rounded-xl border border-slate-800 bg-slate-950/45">
-          <table className="w-full table-fixed text-left text-[10px] tabular-nums">
+          <table className="w-full table-fixed text-left text-[11px] tabular-nums">
             <thead className="sticky top-0 bg-slate-950 text-slate-400">
               <tr>
                 <th className="px-2 py-1.5 font-medium">Time</th>
@@ -893,16 +931,27 @@ function DecisionBrief({
             Recommended Operating Posture
           </h2>
         </div>
-        <span className={`shrink-0 rounded-full border px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] ${actionTone}`}>
+        {/* Capacity status and the recommended action are the two values an
+            operator must not miss changing, so they are announced. The region
+            is assertive because a change here is decision-relevant. */}
+        <span
+          className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.12em] ${actionTone}`}
+          role="status"
+          aria-live="assertive"
+        >
           {recommendation.capacity_status}
         </span>
       </div>
 
       <div className={`mt-3 rounded-xl border p-4 text-center shadow-inner shadow-black/20 ${actionTone}`}>
-        <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-300">
+        <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-300">
           Recommended Action
         </p>
-        <p className="mt-2 break-words text-xl font-semibold leading-tight text-white">
+        <p
+          className="mt-2 break-words text-xl font-semibold leading-tight text-white"
+          role="status"
+          aria-live="assertive"
+        >
           {recommendation.recommendation}
         </p>
       </div>
@@ -914,7 +963,7 @@ function DecisionBrief({
       </div>
 
       <div className="mt-3 min-h-0 flex-1 overflow-auto">
-        <p className="px-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400">
+        <p className="px-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-400">
           Decision Basis
         </p>
         <ol className="mt-2 grid gap-1.5">
@@ -923,7 +972,7 @@ function DecisionBrief({
               key={`${factor}-${index}`}
               className="grid min-w-0 grid-cols-[1.6rem_minmax(0,1fr)] items-start gap-2 rounded-lg border border-slate-800 bg-slate-950/55 px-2.5 py-2 text-sm leading-snug text-slate-200"
             >
-              <span className="flex h-6 w-6 items-center justify-center rounded-full border border-cyan-500/30 bg-cyan-500/10 text-[10px] font-semibold text-cyan-200">
+              <span className="flex h-6 w-6 items-center justify-center rounded-full border border-cyan-500/30 bg-cyan-500/10 text-[11px] font-semibold text-cyan-200">
                 {index + 1}
               </span>
               <span className="min-w-0 break-words">{factor}</span>
@@ -990,7 +1039,7 @@ function HomeForecastRiskCard({
         <MiniMetric label="60m Headroom" value={formatSignedMegawatts(headroom60)} />
       </div>
 
-      <div className="mt-1.5 flex items-center justify-between gap-2 px-1 text-[10px] text-slate-400">
+      <div className="mt-1.5 flex items-center justify-between gap-2 px-1 text-[11px] text-slate-400">
         <span>{grid.demand_period} demand period</span>
         <span className={demandChange60 > 0 ? "text-amber-200" : "text-emerald-200"}>
           {formatSignedMegawatts(demandChange60)} by 60m
@@ -1124,7 +1173,30 @@ function OperationsTab({
         />
       </div>
 
-      <div className="grid min-h-0 flex-1 gap-2.5 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+      {/* These three are system-level quantities, not unit-level. They sat
+          inside the Unit Readiness card, which pushed that panel's list ~65px
+          below the Station Dispatch list and left the two columns visibly
+          unaligned. Hoisting them lets both lists start on the same baseline. */}
+      <div className="grid grid-cols-3 gap-2.5">
+        <MiniMetric
+          label={usesTraGeneration ? "TRA-Demand Gap" : "Generation-Demand Gap"}
+          value={formatSignedMegawatts(generationBalance)}
+        />
+        <MiniMetric
+          label="Corrected System Spin"
+          value={formatSystemSpin(grid)}
+        />
+        <MiniMetric
+          label="Spin Adjustment"
+          value={
+            spinAdjustmentMw == null
+              ? "Unavailable"
+              : formatSignedMegawatts(spinAdjustmentMw)
+          }
+        />
+      </div>
+
+      <div className="grid min-h-0 flex-1 gap-2.5 xl:grid-cols-2">
         <PanelCard
           title="Station Dispatch"
           className="h-full min-h-0 w-full min-w-0"
@@ -1147,7 +1219,7 @@ function OperationsTab({
                       <p className="min-w-0 break-words text-sm font-semibold text-white">
                         {station.stationName}
                       </p>
-                      <span className="shrink-0 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-[9px] font-semibold text-emerald-200">
+                      <span className="shrink-0 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-semibold text-emerald-200">
                         {station.onlineUnits}/{station.totalUnits} online
                       </span>
                     </div>
@@ -1177,25 +1249,6 @@ function OperationsTab({
           className="h-full min-h-0 w-full min-w-0"
         >
           <div className="flex h-full min-h-0 flex-col gap-2">
-            <div className="grid grid-cols-3 gap-2">
-              <MiniMetric
-                label={usesTraGeneration ? "TRA-Demand Gap" : "Generation-Demand Gap"}
-                value={formatSignedMegawatts(generationBalance)}
-              />
-              <MiniMetric
-                label="Corrected System Spin"
-                value={formatSystemSpin(grid)}
-              />
-              <MiniMetric
-                label="Spin Adjustment"
-                value={
-                  spinAdjustmentMw == null
-                    ? "Unavailable"
-                    : formatSignedMegawatts(spinAdjustmentMw)
-                }
-              />
-            </div>
-
             <div className="min-h-0 flex-1 overflow-auto rounded-xl border border-slate-800 bg-slate-950/45">
               {generationUnits.length > 0 ? (
                 <div className="grid h-full min-h-0 auto-rows-fr divide-y divide-slate-800">
@@ -1210,7 +1263,10 @@ function OperationsTab({
                     return (
                       <div
                         key={`${unit.station_name}-${unit.unit_name}`}
-                        className="grid min-h-[5rem] min-w-0 grid-cols-[minmax(0,1fr)_minmax(14rem,0.8fr)] items-center gap-4 px-3 py-2"
+                        // The metric group's minimum was squeezing the unit
+                        // identifier until it ellipsised. Unit names must stay
+                        // readable, so the metrics yield the space.
+                        className="grid min-h-[5rem] min-w-0 grid-cols-[minmax(0,1.1fr)_minmax(12rem,0.9fr)] items-center gap-3 px-3 py-2"
                       >
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
@@ -1218,7 +1274,7 @@ function OperationsTab({
                               {unit.station_name} · {unit.unit_name}
                             </p>
                             <span
-                              className={`shrink-0 rounded-full border px-2 py-0.5 text-[8px] font-semibold uppercase tracking-[0.08em] ${
+                              className={`shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-semibold uppercase tracking-[0.08em] ${
                                 unit.is_dispatchable
                                   ? "border-emerald-500/25 bg-emerald-500/10 text-emerald-200"
                                   : "border-slate-700 bg-slate-900 text-slate-400"
@@ -1227,7 +1283,7 @@ function OperationsTab({
                               {unit.is_dispatchable ? "Dispatchable" : "Fixed"}
                             </span>
                           </div>
-                          <p className="mt-1 text-[9px] uppercase tracking-[0.1em] text-slate-500">
+                          <p className="mt-1 text-[11px] uppercase tracking-[0.1em] text-slate-400">
                             {unit.fuel_type} · {unit.status}
                           </p>
                           <div className="mt-2">
@@ -1235,7 +1291,7 @@ function OperationsTab({
                           </div>
                         </div>
 
-                        <div className="grid grid-cols-3 gap-2 text-center">
+                        <div className="grid grid-cols-3 gap-1 text-center">
                           <StationDatum
                             label={usesTraGeneration ? "TRA Share" : "Output"}
                             value={`${unit.current_output_mw.toFixed(0)} MW`}
@@ -1260,7 +1316,7 @@ function OperationsTab({
               )}
             </div>
 
-            <p className="truncate px-1 text-center text-[10px] text-slate-500">
+            <p className="truncate px-1 text-center text-[11px] text-slate-400">
               Source: {grid.source_provider}
             </p>
           </div>
@@ -1304,7 +1360,7 @@ function WeatherTab({
           }`}>
             {mode === "live" ? "Active Weather" : "Previous-Day Weather"}
           </span>
-          <span className="text-[10px] uppercase tracking-[0.14em] text-slate-400">
+          <span className="text-[11px] uppercase tracking-[0.14em] text-slate-400">
             {mode === "live"
               ? "Current T&T provider network"
               : "Selected June replay day"}
@@ -1312,7 +1368,7 @@ function WeatherTab({
         </div>
 
         {mode === "live" ? (
-          <div className="flex items-center gap-2 text-[10px] text-slate-400">
+          <div className="flex items-center gap-2 text-[11px] text-slate-400">
             <span>
               {liveState === "loading"
                 ? "Updating live providers..."
@@ -1399,7 +1455,7 @@ function SelectedDayWeather({
   return (
     <PanelCard title="Selected Day · Recorded Weather" className="h-full min-h-0 w-full min-w-0">
       <div className="flex h-full min-h-0 flex-col">
-        <p className="mb-2 text-[10px] text-slate-400">
+        <p className="mb-2 text-[11px] text-slate-400">
           Recorded SCADA ambient temperature. Missing weather channels are not
           substituted with present data.
         </p>
@@ -1596,8 +1652,12 @@ function RiskGaugeTab({
               value={formatPercentagePoints(capacityPlan?.risk_reduction_percentage_points)}
             />
             <MiniMetric
-              label="TRA Freshness"
-              value={formatTraEvidence(capacityPlan)}
+              label="TRA Quality"
+              value={formatTraQuality(capacityPlan)}
+            />
+            <MiniMetric
+              label="TRA Age"
+              value={formatTraAge(capacityPlan)}
             />
           </div>
         </PanelCard>
@@ -1605,7 +1665,7 @@ function RiskGaugeTab({
         <PanelCard title="Risk Drivers" className="h-full min-h-0 w-full min-w-0">
           <div className="grid h-full min-h-0 grid-rows-[auto_minmax(0,1fr)] gap-1.5">
             <div
-              className={`grid gap-1 text-center text-[8px] uppercase tracking-[0.06em] ${
+              className={`grid gap-1 text-center text-[11px] uppercase tracking-[0.06em] ${
                 drivers.length > 2 ? "grid-cols-5" : "grid-cols-4"
               }`}
             >
@@ -1650,7 +1710,7 @@ function RiskGaugeTab({
                     className={`mt-1 h-2 w-2 shrink-0 rounded-full ${riskDriverDot(driver.direction)}`}
                   />
                   <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <span className="hidden text-[8px] uppercase tracking-[0.08em] text-slate-500 2xl:block">
+                    <span className="hidden text-[11px] uppercase tracking-[0.08em] text-slate-400 2xl:block">
                       {driver.category.replace(/_/g, " ")}
                     </span>
                     <span className="break-words">{driver.label}</span>
@@ -1824,33 +1884,33 @@ function OperationalGuidanceTab({
       <div className="grid min-w-0 gap-2 rounded-xl border border-cyan-400/30 bg-cyan-500/10 px-3 py-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <p className="text-[9px] font-bold uppercase tracking-[0.16em] text-cyan-200">
+            <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-cyan-200">
               Machine-Generated Suggestion
             </p>
-            <span className="rounded-full border border-cyan-400/25 bg-slate-950/45 px-2 py-0.5 text-[8px] font-semibold uppercase text-cyan-100">
+            <span className="rounded-full border border-cyan-400/25 bg-slate-950/45 px-2 py-0.5 text-[11px] font-semibold uppercase text-cyan-100">
               Forecast + risk optimizer
             </span>
           </div>
           <p className="mt-0.5 break-words text-[0.8rem] font-semibold leading-snug text-white">
             {systemSuggestion}
           </p>
-          <p className="mt-0.5 text-[9px] leading-snug text-slate-300">
+          <p className="mt-0.5 text-[11px] leading-snug text-slate-300">
             {suggestionBasis.slice(0, 2).join(" · ")}
           </p>
         </div>
         <div className="flex shrink-0 items-center justify-end gap-1.5 text-center">
           {firstSuggestedAction ? (
             <div className="rounded-lg border border-cyan-400/20 bg-slate-950/50 px-2 py-1">
-              <p className="text-[8px] uppercase tracking-[0.1em] text-slate-500">
+              <p className="text-[11px] uppercase tracking-[0.1em] text-slate-400">
                 Start By
               </p>
-              <p className="text-[10px] font-semibold text-cyan-100">
+              <p className="text-[11px] font-semibold text-cyan-100">
                 {formatCompactTime(firstSuggestedAction.start_by)}
               </p>
             </div>
           ) : null}
           <div className="rounded-lg border border-amber-400/25 bg-amber-500/10 px-2 py-1">
-            <p className="max-w-[10rem] text-[8px] font-bold uppercase leading-snug tracking-[0.08em] text-amber-100">
+            <p className="max-w-[10rem] text-[11px] font-bold uppercase leading-snug tracking-[0.08em] text-amber-100">
               {capacityPlan?.advisory_notice ??
                 "ADVISORY ONLY - MANUAL OPERATOR ACTION REQUIRED"}
             </p>
@@ -1894,11 +1954,11 @@ function OperationalGuidanceTab({
                         <p className="text-[0.72rem] font-semibold text-white">
                           {definition.label}
                         </p>
-                        <span className="rounded-full border border-slate-700 px-1.5 py-0.5 text-[8px] font-semibold text-slate-400">
+                        <span className="rounded-full border border-slate-700 px-1.5 py-0.5 text-[11px] font-semibold text-slate-400">
                           {definition.verification_status}
                         </span>
                       </div>
-                      <p className="mt-0.5 text-[9px] leading-snug text-slate-400">
+                      <p className="mt-0.5 text-[11px] leading-snug text-slate-400">
                         {definition.unit_capacity_mw != null ? (
                           <>
                             {definition.unit_capacity_mw.toFixed(0)} MW each ·{" "}
@@ -1959,7 +2019,7 @@ function OperationalGuidanceTab({
 
             <div>
               {error ? (
-                <p className="mb-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2 py-1 text-[9px] text-rose-100">
+                <p className="mb-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2 py-1 text-[11px] text-rose-100">
                   {error}
                 </p>
               ) : null}
@@ -1968,7 +2028,7 @@ function OperationalGuidanceTab({
                   type="button"
                   onClick={evaluateSelection}
                   disabled={!planAvailable || busy}
-                  className="rounded-lg border border-cyan-400/35 bg-cyan-500/15 px-2 py-2 text-[10px] font-semibold text-cyan-50 disabled:cursor-not-allowed disabled:opacity-40"
+                  className="rounded-lg border border-cyan-400/35 bg-cyan-500/15 px-2 py-2 text-[11px] font-semibold text-cyan-50 disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   {busy ? "Evaluating..." : "Evaluate Selection"}
                 </button>
@@ -1976,7 +2036,7 @@ function OperationalGuidanceTab({
                   type="button"
                   onClick={onReset}
                   disabled={busy}
-                  className="rounded-lg border border-slate-700 bg-slate-950/55 px-2 py-2 text-[10px] font-semibold text-slate-300 disabled:opacity-40"
+                  className="rounded-lg border border-slate-700 bg-slate-950/55 px-2 py-2 text-[11px] font-semibold text-slate-300 disabled:opacity-40"
                 >
                   Use System Suggestion
                 </button>
@@ -2039,7 +2099,7 @@ function OperationalGuidanceTab({
 
             <div className="grid min-h-0 gap-2 overflow-hidden lg:grid-cols-[minmax(0,1.1fr)_minmax(15rem,0.9fr)]">
               <div className="min-h-0 overflow-auto rounded-xl border border-slate-800 bg-slate-950/55 p-2">
-                <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-400">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-400">
                   Proposed Starts
                 </p>
                 <div className="mt-1.5 space-y-1.5">
@@ -2055,7 +2115,7 @@ function OperationalGuidanceTab({
                           </p>
                           <span
                             className={
-                              "text-[8px] font-semibold " +
+                              "text-[11px] font-semibold " +
                               (action.applied_to_projection
                                 ? "text-emerald-300"
                                 : "text-amber-300")
@@ -2064,7 +2124,7 @@ function OperationalGuidanceTab({
                             {action.action_status.replace(/_/g, " ")}
                           </span>
                         </div>
-                        <div className="mt-1 grid grid-cols-3 gap-1 text-center text-[9px] text-slate-400">
+                        <div className="mt-1 grid grid-cols-3 gap-1 text-center text-[11px] text-slate-400">
                           <span>{action.total_capacity_mw.toFixed(0)} MW</span>
                           <span>
                             Start by {formatCompactTime(action.start_by)}
@@ -2076,7 +2136,7 @@ function OperationalGuidanceTab({
                       </div>
                     ))
                   ) : (
-                    <p className="rounded-lg border border-dashed border-slate-700 px-2 py-3 text-center text-[10px] text-slate-400">
+                    <p className="rounded-lg border border-dashed border-slate-700 px-2 py-3 text-center text-[11px] text-slate-400">
                       No aggregate starts are included in this scenario.
                     </p>
                   )}
@@ -2084,10 +2144,10 @@ function OperationalGuidanceTab({
               </div>
 
               <div className="min-h-0 overflow-auto rounded-xl border border-slate-800 bg-slate-950/55 p-2">
-                <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-400">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-400">
                   Operator Checks
                 </p>
-                <ul className="mt-1.5 space-y-1 text-[9px] leading-snug text-slate-300">
+                <ul className="mt-1.5 space-y-1 text-[11px] leading-snug text-slate-300">
                   {(capacityPlan?.warnings ?? []).map((warning) => (
                     <li
                       key={warning}
@@ -2125,12 +2185,12 @@ function PlanDatum({
 }) {
   return (
     <div className="min-w-0 rounded-xl border border-slate-800 bg-slate-950/55 px-2 py-1.5 text-center">
-      <p className="text-[8px] uppercase tracking-[0.1em] text-slate-500">
+      <p className="text-[11px] uppercase tracking-[0.1em] text-slate-400">
         {label}
       </p>
       <p
         className={
-          "mt-0.5 break-words text-[10px] font-semibold leading-tight " +
+          "mt-0.5 break-words text-[11px] font-semibold leading-tight " +
           (warning ? "text-amber-200" : "text-slate-100")
         }
       >
@@ -2156,7 +2216,7 @@ function GuidanceForecastRow({
           {formatGuidanceForecastTimestamp(period.forecast_timestamp)}
         </p>
         <p
-          className={`mt-0.5 text-[9px] font-semibold uppercase tracking-[0.1em] ${
+          className={`mt-0.5 text-[11px] font-semibold uppercase tracking-[0.1em] ${
             verified ? "text-emerald-300" : "text-amber-300"
           }`}
           title={period.source_names?.join(" + ") ?? period.provider_name}
@@ -2214,7 +2274,9 @@ function GuidanceDatum({
       }`}
       aria-label={ariaLabel}
     >
-      <p className="text-[8px] uppercase tracking-[0.1em] text-slate-500">{label}</p>
+      {/* Tight tracking: these columns are narrow and the wide letter-spacing
+          pushed longer labels such as "Humidity" past the column width. */}
+      <p className="text-[11px] uppercase tracking-normal text-slate-400">{label}</p>
       <p className={`mt-0.5 break-words text-[0.72rem] font-semibold leading-tight ${
         emphasis ? "text-cyan-100" : "text-slate-100"
       }`}>
@@ -2227,7 +2289,9 @@ function GuidanceDatum({
 function StationDatum({ label, value }: { label: string; value: string }) {
   return (
     <div className="min-w-0">
-      <p className="text-[8px] uppercase tracking-[0.1em] text-slate-500">{label}</p>
+      {/* Narrow metric columns: wide tracking pushed longer labels such as
+          "Headroom" past the column width. */}
+      <p className="text-[11px] uppercase tracking-normal text-slate-400">{label}</p>
       <p className="mt-1 break-words text-[0.72rem] font-semibold leading-tight text-slate-100">
         {value}
       </p>
@@ -2287,7 +2351,7 @@ function AnalyticsTab({
                 <MiniMetric label="Context Peak Demand" value={`${replay.summary.historical_peak_demand_mw.toFixed(0)} MW`} />
                 <MiniMetric label="SCADA Source Window" value={sourceWindow} />
                 <MiniMetric label="Revealed SCADA Hours" value={`${replay.status.revealed_records}/${replay.status.total_replay_records}`} />
-                <div className="col-span-2 rounded-lg border border-cyan-500/20 bg-cyan-500/5 px-2 py-1.5 text-center text-[9px] leading-snug text-cyan-100">
+                <div className="col-span-2 rounded-lg border border-cyan-500/20 bg-cyan-500/5 px-2 py-1.5 text-center text-[11px] leading-snug text-cyan-100">
                   Display calendar: {replay.summary.replay_month_label}. June values use {scadaStatus?.source_system ?? "historical SCADA exports"} from {sourceWindow}, remapped onto the display calendar. The other months are synthetic context.
                 </div>
               </>
@@ -2427,7 +2491,7 @@ function ModelStatusPanel({
           />
         </div>
 
-        <div className="rounded-lg border border-slate-800 bg-slate-950/45 px-2 py-1 text-center text-[9px] leading-snug text-slate-400">
+        <div className="rounded-lg border border-slate-800 bg-slate-950/45 px-2 py-1 text-center text-[11px] leading-snug text-slate-400">
           <span className="font-semibold text-slate-200">Source / hour alignment: </span>
           {scadaStatus?.alignment_validation_status
             ? `${scadaStatus.alignment_validation_status} · ${scadaStatus.alignment_mismatch_count ?? 0} mismatch${(scadaStatus.alignment_mismatch_count ?? 0) === 1 ? "" : "es"}`
@@ -2435,7 +2499,7 @@ function ModelStatusPanel({
         </div>
 
         {knownGaps.length ? (
-          <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-[9px] leading-snug text-amber-100">
+          <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-[11px] leading-snug text-amber-100">
             Historical gap: {knownGaps.join("; ")}. Demand rows remain lower-weight; generation need is unavailable where TRA is absent.
           </div>
         ) : null}
@@ -2443,11 +2507,11 @@ function ModelStatusPanel({
         <div className="min-h-0 overflow-auto rounded-lg border border-slate-800 bg-slate-950/45">
           {hasHorizonMetrics ? (
             <>
-              <div className="grid grid-cols-[0.55fr_1.25fr_repeat(3,0.8fr)] gap-1 border-b border-slate-800 px-2 py-1 text-center text-[8px] uppercase tracking-[0.08em] text-slate-500">
+              <div className="grid grid-cols-[0.55fr_1.25fr_repeat(3,0.8fr)] gap-1 border-b border-slate-800 px-2 py-1 text-center text-[11px] uppercase tracking-[0.08em] text-slate-400">
                 <span>Horizon</span><span>Active model</span><span>MAE</span><span>RMSE</span><span>MAPE</span>
               </div>
               {accuracyRows.map((row) => (
-                <div key={row.horizon_hours} className="grid grid-cols-[0.55fr_1.25fr_repeat(3,0.8fr)] items-center gap-1 border-b border-slate-900 px-2 py-1 text-center text-[9px] text-slate-200 last:border-0">
+                <div key={row.horizon_hours} className="grid grid-cols-[0.55fr_1.25fr_repeat(3,0.8fr)] items-center gap-1 border-b border-slate-900 px-2 py-1 text-center text-[11px] text-slate-200 last:border-0">
                   <span>+{row.horizon_hours}h</span>
                   <span className="break-words leading-tight" title={row.model_name}>{row.model_name}</span>
                   <span>{row.mae?.toFixed(1) ?? "N/A"}</span>
@@ -2458,11 +2522,11 @@ function ModelStatusPanel({
             </>
           ) : accuracyRows.length ? (
             <>
-              <div className="grid grid-cols-[0.55fr_minmax(7rem,1.5fr)_0.9fr_0.9fr] gap-1 border-b border-slate-800 px-2 py-1 text-center text-[8px] uppercase tracking-[0.08em] text-slate-500">
+              <div className="grid grid-cols-[0.55fr_minmax(7rem,1.5fr)_0.9fr_0.9fr] gap-1 border-b border-slate-800 px-2 py-1 text-center text-[11px] uppercase tracking-[0.08em] text-slate-400">
                 <span>Horizon</span><span>Model</span><span>Forecast</span><span>Uncertainty</span>
               </div>
               {accuracyRows.map((row) => (
-                <div key={row.horizon_hours} className="grid grid-cols-[0.55fr_minmax(7rem,1.5fr)_0.9fr_0.9fr] items-center gap-1 border-b border-slate-900 px-2 py-1 text-center text-[9px] text-slate-200 last:border-0">
+                <div key={row.horizon_hours} className="grid grid-cols-[0.55fr_minmax(7rem,1.5fr)_0.9fr_0.9fr] items-center gap-1 border-b border-slate-900 px-2 py-1 text-center text-[11px] text-slate-200 last:border-0">
                   <span>+{row.horizon_hours}h</span>
                   <span className="break-words leading-tight" title={row.model_name}>{row.model_name}</span>
                   <span>{row.forecast_demand_mw.toFixed(0)} MW</span>
@@ -2471,11 +2535,11 @@ function ModelStatusPanel({
               ))}
             </>
           ) : (
-            <p className="p-2 text-center text-[10px] text-slate-500">Horizon metrics unavailable.</p>
+            <p className="p-2 text-center text-[11px] text-slate-400">Horizon metrics unavailable.</p>
           )}
         </div>
 
-        <div className="text-[9px] leading-snug text-slate-500">
+        <div className="text-[11px] leading-snug text-slate-400">
           {topFeatures.length
             ? `Top model evidence: ${topFeatures.map(([name, value]) => `${name.replace(/_/g, " ")} ${(value * 100).toFixed(0)}%`).join(" · ")}`
             : modelStatus?.fallback_reason ?? `${replay?.summary.weather_features.length ?? 0} replay features configured; per-feature importance unavailable.`}
@@ -2521,7 +2585,7 @@ function ForecastAttribution({
     : forecastItems[0]?.provider_name ?? "Weather providers";
 
   return (
-    <div className="border-t border-slate-800 px-3 py-1.5 text-center text-[10px] leading-snug text-slate-500">
+    <div className="border-t border-slate-800 px-3 py-1.5 text-center text-[11px] leading-snug text-slate-400">
       <span>{names}</span>
       {updatedAt ? <span> · Updated {formatTimestamp(updatedAt)}</span> : null}
       <span> · </span>
@@ -2540,7 +2604,7 @@ function ForecastAttribution({
 function MiniMetric({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex h-full min-h-[3.5rem] flex-col items-center justify-center rounded-xl border border-slate-800 bg-slate-950/60 px-2.5 py-1.5 text-center">
-      <p className="text-[9px] uppercase tracking-[0.12em] text-slate-400">{label}</p>
+      <p className="text-[11px] uppercase tracking-[0.12em] text-slate-400">{label}</p>
       <p className="mt-0.5 min-w-0 break-words text-[0.8rem] font-semibold leading-snug text-white">{value}</p>
     </div>
   );
@@ -2697,15 +2761,27 @@ function formatPercentagePoints(value: number | null | undefined): string {
     : `${value.toFixed(1)} points`;
 }
 
-function formatTraEvidence(capacityPlan: CapacityPlan | null): string {
+// Source quality and source age are independent facts. Presenting them as one
+// "freshness" value read as though newly arrived data were untrustworthy.
+function formatTraQuality(capacityPlan: CapacityPlan | null): string {
   if (!capacityPlan) {
     return "Unavailable";
   }
-  const age =
-    capacityPlan.current_tra_age_seconds == null
-      ? ""
-      : ` · ${Math.round(capacityPlan.current_tra_age_seconds)}s old`;
-  return `${capacityPlan.current_tra_quality_status}${age}`;
+  return capacityPlan.current_tra_quality_status || "Unknown";
+}
+
+function formatTraAge(capacityPlan: CapacityPlan | null): string {
+  if (!capacityPlan || capacityPlan.current_tra_age_seconds == null) {
+    return "Unavailable";
+  }
+  const seconds = Math.round(capacityPlan.current_tra_age_seconds);
+  if (seconds < 60) {
+    return `${seconds}s old`;
+  }
+  if (seconds < 3600) {
+    return `${Math.round(seconds / 60)}m old`;
+  }
+  return `${(seconds / 3600).toFixed(1)}h old`;
 }
 
 function formatCompactTime(value?: string | null): string {
@@ -2742,9 +2818,10 @@ function formatGuidanceForecastTimestamp(value: string): string {
     return value;
   }
 
+  // The rows are consecutive hours, so the calendar date is redundant while
+  // the zone marker is not. Including the date pushed this past the column
+  // width and the ellipsis removed the "AST" rather than the date.
   return new Intl.DateTimeFormat("en-US", {
-    month: "short",
-    day: "numeric",
     hour: "numeric",
     minute: "2-digit",
     timeZone: "America/Port_of_Spain",
@@ -2949,7 +3026,7 @@ function SummaryTile({
       title={value}
       className={`flex min-h-[4.75rem] flex-col items-center justify-center rounded-2xl border px-3 py-2 text-center shadow-[0_0_24px_rgba(8,145,178,0.06)] ${toneClasses[tone]}`}
     >
-      <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-300">
+      <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-300">
         {label}
       </p>
       <p

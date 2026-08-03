@@ -67,7 +67,7 @@ function Metric({
 }) {
   return (
     <div className="flex min-h-[4.25rem] flex-col items-center justify-center rounded-lg border border-slate-800 bg-slate-950/60 px-2.5 py-2.5 text-center shadow-inner shadow-black/20">
-      <p className="text-[10px] uppercase tracking-[0.12em] text-slate-400">{label}</p>
+      <p className="text-[11px] uppercase tracking-[0.12em] text-slate-400">{label}</p>
       <p className="mt-1 text-[0.88rem] font-semibold leading-tight text-white">{value}</p>
     </div>
   );

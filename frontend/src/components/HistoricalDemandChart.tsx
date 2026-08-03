@@ -63,7 +63,7 @@ export default function HistoricalDemandChart({
           <p className="text-xs font-semibold uppercase tracking-[0.2em] text-cyan-300">12-Month Simulation Context</p>
           <h2 className="mt-1 text-base font-semibold text-white">Synthetic 2025 context with remapped June SCADA</h2>
         </div>
-        <span className="rounded-full border border-cyan-500/25 bg-cyan-500/10 px-2.5 py-1 text-[9px] font-semibold text-cyan-100">
+        <span className="rounded-full border border-cyan-500/25 bg-cyan-500/10 px-2.5 py-1 text-[11px] font-semibold text-cyan-100">
           June = 2026 source replay
         </span>
       </div>

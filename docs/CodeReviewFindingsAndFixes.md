@@ -33,9 +33,15 @@ records defects and their disposition.
 
 | Disposition | Count |
 | --- | --- |
-| Fixed and verified | 19 |
+| Fixed and verified | 32 |
 | Referred to the risk register | 3 |
 | Severity corrected after direct verification | 1 |
+
+Nineteen findings came from reading the source, `CR-001` through `CR-022`.
+Eleven came from a later review of the running application, `CR-023` through
+`CR-033`, and are recorded in section 9. Two, `CR-034` and `CR-035`, were
+reported by the repository owner from the running dashboard and are recorded in
+section 10.
 
 Three findings were deliberately not code-fixed. They require a design decision
 rather than a patch and are recorded as `KR-009`, `ML-020`, and `SD-031`.
@@ -492,3 +498,167 @@ the file. This is recorded as hardening, not a defect fix.
 
 It is retained here because a review record should show corrections as well as
 confirmations.
+
+## 9. Interface Review
+
+A separate review examined the running application rather than the source. The
+dashboard was driven at 1280x768 and 1366x768 across all eight workspaces in
+both themes, and measurements were taken from live computed styles.
+
+Findings were confirmed against the running application before and after each
+change. This section records defects found that way.
+
+| ID | Severity | Area | Finding |
+| --- | --- | --- | --- |
+| CR-023 | High | Provenance | The advisory banner was truncated, hiding the valid data window |
+| CR-024 | High | Theme | The light theme was partially applied, leaving controls unreadable |
+| CR-025 | High | Legibility | 101 elements rendered at 10px or below, 42 of them at 8px |
+| CR-026 | High | Contrast | `text-slate-500` failed AA at every size in use |
+| CR-027 | High | Keyboard | No control carried a visible focus indicator |
+| CR-028 | High | Load | The replay poll issued overlapping requests until the backend saturated |
+| CR-029 | Medium | Clarity | `TRA Freshness` presented a quality code as a staleness value |
+| CR-030 | Medium | Assistive tech | The workspace tabs had no tab semantics or arrow-key navigation |
+| CR-031 | Medium | Assistive tech | No value change was announced, including capacity status |
+| CR-032 | Medium | Clarity | The replay index showed a different year beside the operational time |
+| CR-033 | Low | Legibility | Forecast timestamps truncated the `AST` zone marker |
+
+### 9.1 CR-023 Provenance Banner Truncation
+
+`.mode-evidence em` was `white-space: nowrap` inside a width-capped flex item.
+At 1366x768 the notice needed 557px and had 296px, losing 58 of 121 characters.
+
+The operator saw the source description and never saw the sentence naming the
+usable five-tag window. That window is the evidence boundary the rest of this
+system is built to communicate. The notice now wraps and is never elided.
+
+### 9.2 CR-024 Light Theme
+
+`.mode-bar`, `.dashboard-workspace`, and the day-navigation controls set dark
+backgrounds in raw CSS rather than through `bg-slate-*` utilities, so the
+class-based light overrides never matched them. Those surfaces stayed dark
+while surrounding panels turned light.
+
+Pale accent tints intended for dark panels were also retained. The active tab
+label rendered at 1.07:1 against its background, which is not legible. Twenty
+three elements fell between 1.06:1 and 1.19:1.
+
+Each accent family is now remapped to a dark tint of the same hue so status
+colour still carries meaning, and the three raw-CSS surfaces have light
+equivalents. Measured after the change: zero failures in either theme.
+
+### 9.3 CR-028 Overlapping Snapshot Requests
+
+This was found by running the application rather than by reading it.
+
+The snapshot endpoint performs frozen-model inference and was measured at
+approximately 9.5 seconds. The replay poll interval is 5 seconds. Each poll
+therefore issued a request before the previous one returned, and the overlap
+compounded until the worker stopped responding. Both `/health` and
+`/api/v1/dashboard/snapshot` timed out, and the worker had to be restarted.
+
+Request sequencing prevents a stale response from overwriting a newer one, but
+it does not prevent the request being issued. The poll now skips a tick while a
+request is still in flight. Operator-initiated loads are never skipped.
+
+The underlying endpoint latency is unchanged and remains an open performance
+question. See `TST-004`.
+
+### 9.4 Remaining Interface Findings
+
+| ID | Change |
+| --- | --- |
+| CR-025 | All arbitrary text sizes below 11px were raised to an 11px floor, and the two raw-CSS rules at `0.55rem` and `0.62rem` were raised to `0.7rem`. Measured after the change: no text below 11px, and no new overflow on any workspace at either resolution. |
+| CR-026 | The 27 `text-slate-500` usages were moved to `text-slate-400`, which clears AA at the sizes in use. |
+| CR-027 | A `:focus-visible` outline is applied to every interactive element, with a darker variant for the light theme. Verified with real keyboard input rather than programmatic focus. |
+| CR-029 | Split into `TRA Quality` and `TRA Age`. Source quality and source age are independent facts, and presenting them as one value read as though newly arrived data were untrustworthy. |
+| CR-030 | The tab strip is a real `tablist` with `role="tab"`, `aria-selected`, roving `tabindex`, and left/right arrow navigation. The existing tests were updated from `getByRole("button")` to `getByRole("tab")`, since they asserted the previous semantics. |
+| CR-031 | Capacity status and replay playback state are announced through live regions. |
+| CR-032 | The replay index is labelled `Archive index (not operational time)`. It is a sequencing position whose date can differ from the operational date, and it previously sat unqualified beside a real timestamp showing a different year. |
+| CR-033 | The six-hour outlook rows are consecutive hours, so the redundant calendar date was removed and the `AST` zone marker is retained. The ellipsis had been removing the zone rather than the date. |
+
+### 9.5 Interface Verification
+
+Measured on the running application across all eight workspaces, in both
+themes, at 1280x768 and 1366x768:
+
+- Contrast failures: 0 in both themes. Previously 48 dark and 23 light.
+- Smallest rendered text: 11px. Previously 8px.
+- Elements overflowing the viewport: 0.
+- Truncated text: none.
+- Document scroll: none in either axis.
+- Focus indicator: present, confirmed with real keyboard input.
+- Tab semantics: one `tablist`, eight `tab` elements, arrow navigation working.
+
+Frontend suite: 13 tests pass. TypeScript compilation and production build
+pass. Backend suite unchanged at 227 tests.
+
+Not covered: no visual inspection was performed. The browser pane was not
+displayed during this review, so all findings come from computed-style and
+layout measurement. Visual hierarchy, chart legibility, and spacing rhythm
+were not assessed. Accessibility findings here are not a substitute for the
+audit recorded as `TST-006`.
+
+## 10. Reported Interface Defects
+
+Two defects were reported by the repository owner from the running dashboard
+and confirmed by measurement.
+
+| ID | Severity | Area | Finding |
+| --- | --- | --- | --- |
+| CR-034 | Medium | Grid Operations | The two panels were unequal widths and their lists began on different baselines |
+| CR-035 | Medium | Risk | The gauge caption wrapped inside the ring and collided with the stroke |
+
+### 10.1 CR-034 Grid Operations Alignment
+
+The workspace used `xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]`, producing
+tracks of `435.792px` and `532.646px`. The two panels were therefore unequal
+and sat on fractional pixel boundaries.
+
+The vertical mismatch had a separate cause. `Unit Readiness` contained a
+three-column summary strip above its list, while `Station Dispatch` began its
+list immediately. Measured at 1494px wide, the left list started at `452` and
+the right at `517`, a 65px offset across the gap.
+
+Those three values, TRA-Demand Gap, Corrected System Spin, and Spin Adjustment,
+are system-level rather than unit-level. They were hoisted above both panels,
+which removes the offset and places them next to the other system totals. The
+columns are now equal.
+
+Equalising the columns narrowed `Unit Readiness` and began truncating unit
+identifiers, so the unit row now gives the identifier more of the row and its
+metric group less. `StationDatum` labels lost their wide tracking, which had
+pushed `Headroom` past its column.
+
+Measured at 1366x768 after the change: panel widths equal at 484px, list widths
+equal at 463px, both lists starting at `y=516`. Width delta 0, baseline delta 0,
+no truncation, no overflow.
+
+### 10.2 CR-035 Risk Gauge Readability
+
+The ring rendered at 82px with a 13-unit stroke, giving a usable inner diameter
+of 66.9px. The overlay held both the percentage and a `Maximum need` caption at
+11px with `0.12em` tracking, occupying 66px by 55px.
+
+A circle's usable width away from the centre is the chord, not the diameter, so
+the caption wrapped onto two lines and the second line met the stroke.
+
+The caption now sits below the ring, leaving only the value inside. The ring is
+larger and its stroke is proportionally thinner.
+
+Measured after the change: ring 96px at 1366x768, inner clear diameter 80.6px,
+value at 20px occupying 44px, caption on one line outside the ring.
+
+### 10.3 Verification
+
+Measured on the running application at 1366x768 and 1494x934:
+
+- Grid Operations: panel width delta 0, list baseline delta 0, no truncation.
+- Risk: caption on one line outside the ring, value fits the inner diameter.
+- No element overflows the viewport on either workspace.
+- No document scroll in either axis.
+
+Frontend suite: 13 tests pass. TypeScript compilation and production build pass.
+
+Not covered: the browser pane renders at a reduced scale in this environment, so
+these were confirmed by measurement and by a low-resolution capture rather than
+by close visual inspection.
