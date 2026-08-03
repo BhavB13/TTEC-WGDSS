@@ -766,8 +766,15 @@ after, so the retrained results in section 11.1 remain valid.
 
 ### 11.4 CR-037 Timezone Contract
 
-`KR-009` is resolved and narrower than the register implied. Only two helpers
-were unsafe:
+`KR-009` is resolved.
+
+An initial pass fixed only the two helpers found by inspecting bucketing
+function definitions. Independent review then showed that scan was too narrow:
+several other services read datetimes from the database and stripped or
+truncated them without converting. The claim that "only two helpers were
+unsafe" was wrong and is corrected here.
+
+The two originally found:
 
 | Helper | Before | Behaviour |
 | --- | --- | --- |
@@ -789,6 +796,23 @@ year round with no daylight saving, so naive local is unambiguous.
 `ScadaSnapshotService` also normalises both interval bounds once at the point
 they enter the overlap computation. Without that, the normalised bucket key
 would be compared against an unnormalised interval end and raise.
+
+A second sweep searched for the *patterns* rather than the function names, and
+normalised every remaining site that reads a database datetime:
+
+```text
+demo_replay_service            11 sites, including _ceil_hour
+model_status_service            3 sites
+present_day_service             2 sites
+scada_replay_forecast_service   1 site
+demo_load_forecast_service      1 site (_hour_key)
+frozen_snapshot_model_service   1 site (_naive)
+```
+
+`replace(tzinfo=None)` is retained deliberately in two places. In
+`live_scada_feature_service` the values are already Trinidad-aware from the file
+provider, and `demo_replay_service._utc_now_naive` is an internal elapsed-time
+clock only ever compared against values it set itself.
 
 No schema migration was required. The columns remain `DateTime(timezone=True)`.
 

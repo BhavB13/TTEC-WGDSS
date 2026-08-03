@@ -16,6 +16,7 @@ from app.services.data_period_policy import DataPeriodPolicy
 from app.services.scada_replay_availability_service import (
     ScadaReplayAvailabilityService,
 )
+from app.services.trinidad_time import hour_floor, local_naive
 
 
 class PresentDayService:
@@ -33,7 +34,7 @@ class PresentDayService:
         present_at: datetime,
         present_source: str,
     ) -> DashboardTimeContextResponse:
-        present_at = present_at.replace(tzinfo=None)
+        present_at = local_naive(present_at)
         active_date = present_at.date()
         available_dates = self._available_dates()
         selected = selected_date or active_date
@@ -130,7 +131,7 @@ class PresentDayService:
             )
 
     def weather_at(self, timestamp: datetime) -> Weather | None:
-        hour = timestamp.replace(minute=0, second=0, microsecond=0, tzinfo=None)
+        hour = hour_floor(timestamp)
         with self.session_factory() as session:
             return session.scalar(
                 select(Weather)

@@ -527,7 +527,7 @@ class DemoReplayService:
     ) -> list[ScadaReplayForecastResult]:
         if not isinstance(observation, _ScadaReplayObservation):
             return []
-        source_cursor = observation.source_timestamp.replace(tzinfo=None)
+        source_cursor = _local_naive(observation.source_timestamp)
         rows = list(
             session.scalars(
                 select(ScadaReplayForecastResult)
@@ -544,7 +544,7 @@ class DemoReplayService:
                 and row.forecast_timestamp == expected_target
                 and row.quality_status == "FROZEN_MODEL_INFERENCE"
                 and row.training_end_at is not None
-                and row.training_end_at.replace(tzinfo=None)
+                and _local_naive(row.training_end_at)
                 <= datetime.fromisoformat(settings.MODEL_TRAINING_END_DATE)
                 .replace(hour=23, minute=59, second=59)
             ):
@@ -557,7 +557,7 @@ class DemoReplayService:
     ) -> list[ScadaReplayForecastResult]:
         if not isinstance(observation, _ScadaReplayObservation):
             return []
-        source_cursor = observation.source_timestamp.replace(tzinfo=None)
+        source_cursor = _local_naive(observation.source_timestamp)
         try:
             features = AsOfForecastFeatureService(
                 session_factory=self.session_factory
@@ -698,7 +698,7 @@ class DemoReplayService:
             )
         )
         for row in persisted:
-            issue_time = row.source_cursor_at.replace(tzinfo=None)
+            issue_time = _local_naive(row.source_cursor_at)
             if not _is_valid_prior_hour_forecast(row, issue_time):
                 continue
             evidence_by_issue[issue_time] = _PriorHourForecastEvidence(
@@ -1124,7 +1124,7 @@ class DemoReplayService:
 
         overlay: dict[datetime, _ScadaReplayObservation] = {}
         for snapshot in matching:
-            source_observation_time = snapshot.timestamp.replace(tzinfo=None)
+            source_observation_time = _local_naive(snapshot.timestamp)
             source_available_at = snapshot.available_at or snapshot.timestamp
             # Historical charts are keyed to the civil hour represented by the
             # aggregate. Availability remains separate and continues to gate
@@ -1240,7 +1240,7 @@ class DemoReplayService:
         return {
             timestamp: item
             for timestamp, item in overlay.items()
-            if item.source_available_at.replace(tzinfo=None) <= source_cutoff
+            if _local_naive(item.source_available_at) <= source_cutoff
         }
 
     def _weather_forecast(
@@ -2169,11 +2169,11 @@ def _is_valid_prior_hour_forecast(
         settings.MODEL_TRAINING_END_DATE
     ).replace(hour=23, minute=59, second=59)
     return (
-        row.feature_timestamp.replace(tzinfo=None) == issue_time
-        and row.forecast_timestamp.replace(tzinfo=None) == expected_target
+        _local_naive(row.feature_timestamp) == issue_time
+        and _local_naive(row.forecast_timestamp) == expected_target
         and row.quality_status == "FROZEN_MODEL_INFERENCE"
         and row.training_end_at is not None
-        and row.training_end_at.replace(tzinfo=None) <= training_cutoff
+        and _local_naive(row.training_end_at) <= training_cutoff
     )
 
 
@@ -2198,8 +2198,8 @@ def _is_cutoff_safe_prior_hour_row(
     available_at = row.feature_available_at or row.feature_timestamp
     return (
         _local_naive(available_at) <= issue_time
-        and row.feature_timestamp.replace(tzinfo=None) == issue_time
-        and row.target_timestamp.replace(tzinfo=None)
+        and _local_naive(row.feature_timestamp) == issue_time
+        and _local_naive(row.target_timestamp)
         == issue_time + timedelta(hours=1)
         and (
             row.forecast_weather_issued_at is None
@@ -2220,8 +2220,10 @@ def _local_naive(value: datetime) -> datetime:
 
 
 def _ceil_hour(value: datetime) -> datetime:
-    floored = value.replace(minute=0, second=0, microsecond=0)
-    return floored if value == floored else floored + timedelta(hours=1)
+    # Normalise before truncating; see app/services/trinidad_time.py.
+    local = _local_naive(value)
+    floored = local.replace(minute=0, second=0, microsecond=0)
+    return floored if local == floored else floored + timedelta(hours=1)
 
 
 def _reserve_margin_percent(row: _WeatherGridObservation) -> float:

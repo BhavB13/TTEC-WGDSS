@@ -8,6 +8,7 @@ from statistics import mean, median, pstdev
 from typing import Any, Protocol, Sequence
 
 import numpy as np
+from app.services.trinidad_time import hour_floor
 
 
 logger = logging.getLogger(__name__)
@@ -1010,9 +1011,8 @@ def _hour_key(value: Any) -> datetime | None:
             parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
         except (TypeError, ValueError):
             return None
-    if parsed.tzinfo is not None:
-        parsed = parsed.replace(tzinfo=None)
-    return parsed.replace(minute=0, second=0, microsecond=0)
+    # Convert rather than strip; see app/services/trinidad_time.py.
+    return hour_floor(parsed)
 
 
 def _safe_float(value: Any, fallback: float) -> float:

@@ -20,6 +20,7 @@ from app.schemas.model_status import (
     ScadaPeriodStatusResponse,
     ScadaStatusResponse,
 )
+from app.services.trinidad_time import local_naive
 from app.services.risk_probability_engine import (
     OperatingForecastPoint,
     OperatingRiskInput,
@@ -327,6 +328,7 @@ class ModelStatusService:
         if snapshot is None:
             return None
         available_at = snapshot.available_at or snapshot.timestamp
+        available_at = local_naive(available_at)
         floored = available_at.replace(minute=0, second=0, microsecond=0)
         issue_time = (
             floored
@@ -599,11 +601,11 @@ class ModelStatusService:
                 query = select(ScadaGridSnapshot)
                 if as_of is not None:
                     query = query.where(
-                        ScadaGridSnapshot.timestamp <= as_of.replace(tzinfo=None),
+                        ScadaGridSnapshot.timestamp <= local_naive(as_of),
                         or_(
                             ScadaGridSnapshot.available_at.is_(None),
                             ScadaGridSnapshot.available_at
-                            <= as_of.replace(tzinfo=None),
+                            <= local_naive(as_of),
                         ),
                     )
                 return session.scalar(

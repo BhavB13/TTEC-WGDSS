@@ -254,7 +254,7 @@ class ScadaReplayForecastService:
                     select(ScadaReplayForecastResult)
                     .where(
                         ScadaReplayForecastResult.source_cursor_at
-                        == source_cursor_at.replace(tzinfo=None)
+                        == _local_naive(source_cursor_at)
                     )
                     .order_by(ScadaReplayForecastResult.horizon_hours)
                 )

@@ -30,6 +30,7 @@ from app.services.frozen_model_artifact_service import (
     ARTIFACT_SCHEMA as ARTIFACT_SCHEMA_V2,
 )
 from app.services.similar_period_service import similar_period_forecast
+from app.services.trinidad_time import local_naive
 
 
 ARTIFACT_SCHEMA = "wgdss-frozen-demand-model-v1"
@@ -278,7 +279,8 @@ def _parse_datetime(value: object) -> datetime | None:
 
 
 def _naive(value: datetime) -> datetime:
-    return value.replace(tzinfo=None)
+    # Convert rather than strip; see app/services/trinidad_time.py.
+    return local_naive(value)
 
 
 def _sha256(path: Path) -> str:
