@@ -1,6 +1,6 @@
 # Current Status
 
-Last updated: 2026-07-29
+Last updated: 2026-08-03
 
 ## Forecast Metric Notice
 
@@ -17,11 +17,24 @@ below was produced before that correction. Those figures, the frozen
 per-horizon method selection are all unverified against the corrected feature
 construction.
 
-Treat them as provisional until retraining and revalidation complete. See
+Retraining was carried out on 2026-08-03 against the corrected features. It
+produced holdout MAE of 18.52, 21.43, 34.51, 25.85, 28.08, and 28.52 MW for
+horizons 1 through 6. No replacement frozen artifact was produced: the export
+gate refused, because horizon 3 has no validated ML candidate. The artifact on
+disk therefore still predates the correction and remains unapproved.
+
+Retraining also surfaced `ML-021`. On the untouched holdout a same-hour-last-week
+baseline beats the released model at 3h, 5h, and 6h, while the activation status
+still reads `ML_ACTIVE` because the gate compares against a different, weaker
+baseline. Per-horizon activation decisions should not be treated as approved
+until that is resolved.
+
+Treat all forecast accuracy figures as provisional. See
 [docs/CodeReviewFindingsAndFixes.md](docs/CodeReviewFindingsAndFixes.md)
 section 5, risk-register item `ML-019`, and [NEXT_TASKS.md](NEXT_TASKS.md).
 
-No model was retrained during the review.
+The review itself changed no model. The retraining above was carried out
+afterwards, as the first of the follow-up steps.
 
 ## Snapshot
 
@@ -76,9 +89,10 @@ archive. Neither path is a live T&TEC feed.
   features. Same-hour-yesterday, same-hour-weekly, and seven-day target-hour
   averages are keyed to `target_timestamp` and are included only when their
   source interval was available by forecast issue time.
-- The current derived dataset contains 26,478 direct-horizon rows from 6,554
-  hourly SCADA snapshots spanning October 2025 through June 2026. This remains
-  historical replay/calibration data, not a live SCADA stream.
+- The current derived dataset contains 23,217 direct-horizon rows from 5,832
+  hourly SCADA snapshots spanning October 2025 through June 2026, rebuilt on
+  2026-08-03 under the corrected availability gating. This remains historical
+  replay/calibration data, not a live SCADA stream.
 - Per-horizon comparison of persistence/time-series baselines, Ridge,
   `HistGradientBoostingRegressor`, `RandomForestRegressor`, and
   `ExtraTreesRegressor` using nested

@@ -18,6 +18,7 @@ from app.models.scada import (
 )
 from app.services.scada_data_contract import interval_anomalies
 from app.services.scada_snapshot_service import USABLE_QUALITY_VALUES
+from app.services.trinidad_time import hour_ceil, hour_floor
 
 
 DEMAND_TAG = "PTL132 GENERATION TOTALS"
@@ -439,13 +440,14 @@ def _hour_range(intervals: list[_DemandInterval]) -> list[datetime]:
 
 
 def _hour_key(value: datetime) -> datetime:
-    return value.replace(minute=0, second=0, microsecond=0, tzinfo=None)
+    # `replace(tzinfo=None)` discards the offset rather than converting, which
+    # shifts every bucket by the Trinidad offset when the value arrives aware
+    # from a PostgreSQL `timestamptz` column. See app/services/trinidad_time.py.
+    return hour_floor(value)
 
 
 def _ceil_hour(value: datetime) -> datetime:
-    local = value.replace(tzinfo=None)
-    floor = _hour_key(local)
-    return floor if local == floor else floor + timedelta(hours=1)
+    return hour_ceil(value)
 
 
 def _value(measurement: ScadaRawMeasurement | Mapping[str, Any], name: str) -> Any:

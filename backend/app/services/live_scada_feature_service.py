@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from app.models.demand_forecast import ForecastTrainingRow
+from app.services.as_of_lookup import AsOfLookup
 from app.schemas.live_scada_experiment import (
     ExperimentWeatherSnapshot,
     SnapshotHourlyPoint,
@@ -58,14 +59,13 @@ class LiveScadaFeatureService:
         # timestamp. The boundary is an observation hour, so comparing against
         # it would exclude the issue point itself.
         issue_available_at = issue_point.available_at
-        withheld_late = sum(
-            1 for point in points if point.available_at > issue_available_at
+        point_by_hour = AsOfLookup.at(
+            points,
+            cutoff=issue_available_at,
+            observed_at=lambda point: point.timestamp,
+            available_at=lambda point: point.available_at,
         )
-        point_by_hour = {
-            point.timestamp: point
-            for point in points
-            if point.available_at <= issue_available_at
-        }
+        withheld_late = point_by_hour.withheld
         if withheld_late:
             warnings.append(
                 f"{withheld_late} interval(s) were withheld from features "
@@ -136,7 +136,7 @@ class LiveScadaFeatureService:
 
     def _row(
         self,
-        point_by_hour: dict[datetime, SnapshotHourlyPoint],
+        point_by_hour: AsOfLookup[SnapshotHourlyPoint],
         point: SnapshotHourlyPoint,
         target: datetime,
         horizon: int,
@@ -281,17 +281,17 @@ class LiveScadaFeatureService:
 
 
 def _value(
-    points: dict[datetime, SnapshotHourlyPoint],
+    points: AsOfLookup[SnapshotHourlyPoint],
     timestamp: datetime,
     field: str,
 ) -> float | None:
-    point = points.get(timestamp)
+    point = points.value_at(timestamp)
     value = getattr(point, field, None) if point is not None else None
     return float(value) if value is not None else None
 
 
 def _lag(
-    points: dict[datetime, SnapshotHourlyPoint],
+    points: AsOfLookup[SnapshotHourlyPoint],
     timestamp: datetime,
     field: str,
     hours: int,
@@ -300,7 +300,7 @@ def _lag(
 
 
 def _target_lag(
-    points: dict[datetime, SnapshotHourlyPoint],
+    points: AsOfLookup[SnapshotHourlyPoint],
     target: datetime,
     cutoff: datetime,
     field: str,
@@ -311,7 +311,7 @@ def _target_lag(
 
 
 def _rolling(
-    points: dict[datetime, SnapshotHourlyPoint],
+    points: AsOfLookup[SnapshotHourlyPoint],
     timestamp: datetime,
     field: str,
     hours: int,
@@ -325,7 +325,7 @@ def _rolling(
 
 
 def _rolling_stddev(
-    points: dict[datetime, SnapshotHourlyPoint],
+    points: AsOfLookup[SnapshotHourlyPoint],
     timestamp: datetime,
     field: str,
     hours: int,
@@ -339,7 +339,7 @@ def _rolling_stddev(
 
 
 def _rate(
-    points: dict[datetime, SnapshotHourlyPoint],
+    points: AsOfLookup[SnapshotHourlyPoint],
     timestamp: datetime,
     field: str,
     hours: int,
@@ -352,7 +352,7 @@ def _rate(
 
 
 def _same_hour_average(
-    points: dict[datetime, SnapshotHourlyPoint],
+    points: AsOfLookup[SnapshotHourlyPoint],
     timestamp: datetime,
     field: str,
     days: int,
@@ -366,7 +366,7 @@ def _same_hour_average(
 
 
 def _target_same_hour_average(
-    points: dict[datetime, SnapshotHourlyPoint],
+    points: AsOfLookup[SnapshotHourlyPoint],
     target: datetime,
     cutoff: datetime,
     field: str,

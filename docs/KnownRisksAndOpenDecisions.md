@@ -23,7 +23,7 @@ review.
 | KR-006 | Central monitoring | Not implemented | Select logs, metrics, alerts, and retention | Site reliability team |
 | KR-007 | Production packaging | Not implemented | Select service and deployment platform | Platform team |
 | KR-008 | Upload security | File type and size only | Add identity, authorization, scanning, and retention | Cybersecurity |
-| KR-009 | Timezone semantics under PostgreSQL | Hour bucketing assumes SQLite returns stored wall-clock field values | Approve UTC storage with boundary conversion, a pinned session timezone, or naive local columns, then migrate | Database team and SCADA data owner |
+| KR-009 | Timezone semantics under PostgreSQL | RESOLVED 2026-08-03. All bucketing normalises to naive Trinidad local before truncating, via `app/services/trinidad_time.py`. No migration was needed. PostgreSQL integration testing is still outstanding under `TST-009` | Database team and SCADA data owner |
 
 ## 3. SCADA and OSI Decisions
 
@@ -83,8 +83,9 @@ review.
 | ML-016 | Formal model approval | Not implemented | Define reviewers, approvers, and release evidence |
 | ML-017 | Model hash enforcement | Optional | Require an approved hash in production |
 | ML-018 | Training recency weighting | 14-day half-life code constant | Review and approve or configure |
-| ML-019 | Frozen artifact predates feature-availability gating | `demand-forecast-v5.0` was trained before `CR-001` | Retrain and revalidate, then approve replacement metrics |
+| ML-019 | Frozen artifact predates feature-availability gating | Retrained 2026-08-03 against corrected features. Export was refused because horizon 3 has no validated ML candidate, so the on-disk artifact still predates `CR-001` and remains unapproved | Decide `ML-021`, then either represent baseline-active horizons in the artifact or accept a baseline-only release |
 | ML-020 | Weather observation availability | `Weather` has no availability field; backfill sets `created_at` to the observation time | Add an availability field and obtain a supplier statement on observation latency |
+| ML-021 | Release baseline comparison | The activation gate compares only against the validation-selected baseline, currently `similar_periods`. On the untouched holdout `seasonal_naive_weekly` beats the released model at 3h, 5h, and 6h while the status still reads `ML_ACTIVE` | Approve which baselines a release must beat, and on which split, then re-run selection |
 
 ## 5. Risk and Operations Decisions
 

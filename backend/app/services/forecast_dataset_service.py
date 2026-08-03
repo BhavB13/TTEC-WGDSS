@@ -14,6 +14,7 @@ from app.models.demand_forecast import ForecastTrainingRow
 from app.models.forecast import Forecast
 from app.models.scada import ScadaGridSnapshot
 from app.models.weather import Weather
+from app.services.as_of_lookup import AsOfLookup
 from app.services.data_period_policy import DataPeriodPolicy
 
 FORECAST_HORIZONS_HOURS = (1, 2, 3, 4, 5, 6)
@@ -312,10 +313,15 @@ class ForecastDatasetService:
             or _demand_snapshot_quality(latest_snapshot) == "UNUSABLE"
         ):
             return {}
-        # Build the feature lookup from the availability-filtered snapshots, not
-        # the full set. Keying on observation hour alone would admit a bucket
-        # whose `available_at` is later than this cutoff.
-        snapshot_by_hour = _snapshots_by_observation_hour(available)
+        # The lookup owns the cutoff, so a bucket whose `available_at` falls
+        # after this issue time cannot reach a feature value.
+        snapshot_by_hour = AsOfLookup.at(
+            snapshots,
+            cutoff=feature_timestamp,
+            observed_at=_snapshot_bucket_start,
+            available_at=_snapshot_available_at,
+            order_at=lambda snapshot: _local_naive(snapshot.timestamp),
+        )
         observation_timestamp = _snapshot_bucket_start(latest_snapshot)
         weather = weather_by_hour.get(feature_timestamp)
         rows: dict[int, ForecastTrainingRow] = {}
@@ -349,48 +355,27 @@ class ForecastDatasetService:
         forecasts_by_hour: dict[datetime, list[Forecast]],
         horizons_hours: tuple[int, ...],
     ) -> tuple[list[ForecastTrainingRow], int]:
-        snapshot_by_hour = _snapshots_by_observation_hour(snapshots)
+        # Targets are looked up from an ungated map on purpose: a training
+        # target must be one that was *not* yet available at feature time, and
+        # that condition is asserted explicitly below. This map is never passed
+        # to a feature helper.
+        target_by_hour = _snapshots_by_observation_hour(snapshots)
         snapshots_by_issue = _latest_snapshots_by_issue_hour(snapshots)
         rows: list[ForecastTrainingRow] = []
         skipped = 0
 
-        # Feature-side lags, rolling windows, and rates must only read
-        # snapshots that had actually arrived by each row's feature timestamp.
-        # A snapshot's `available_at` can fall after a later observation hour
-        # whenever one contributing field was delayed or backfilled, so keying
-        # purely on observation hour would let a not-yet-known value into the
-        # feature vector. Snapshots are admitted into `gated_by_hour` in
-        # availability order as the issue clock advances, which keeps this
-        # O(n log n) rather than rebuilding the map per row.
-        #
-        # Bucket keys are hour-floored, so although `ScadaGridSnapshot.timestamp`
-        # is unique the schema still permits two rows inside one hour. Admission
-        # order is availability, but the per-bucket winner is chosen by greatest
-        # observation timestamp. That reproduces the last-wins result of
-        # `_snapshots_by_observation_hour`, whose input is ordered by timestamp,
-        # so the gated map cannot diverge from a filter-then-rebuild.
-        #
-        # `snapshot_by_hour` stays ungated for the target lookup below, which
-        # is validated separately and deliberately requires a target that was
-        # *not* yet available at feature time.
-        by_availability = sorted(snapshots, key=_snapshot_available_at)
-        admitted = 0
-        gated_by_hour: dict[datetime, ScadaGridSnapshot] = {}
+        # Feature values come from an `AsOfLookup`, which owns the cutoff and
+        # admits a snapshot only once its `available_at` has passed. The cutoff
+        # advances with the issue clock, so the whole build stays O(n log n).
+        gated_by_hour = AsOfLookup.rolling(
+            snapshots,
+            observed_at=_snapshot_bucket_start,
+            available_at=_snapshot_available_at,
+            order_at=lambda snapshot: _local_naive(snapshot.timestamp),
+        )
 
         for feature_timestamp, snapshot in sorted(snapshots_by_issue.items()):
-            while (
-                admitted < len(by_availability)
-                and _snapshot_available_at(by_availability[admitted])
-                <= feature_timestamp
-            ):
-                candidate = by_availability[admitted]
-                bucket = _snapshot_bucket_start(candidate)
-                existing = gated_by_hour.get(bucket)
-                if existing is None or _local_naive(
-                    candidate.timestamp
-                ) >= _local_naive(existing.timestamp):
-                    gated_by_hour[bucket] = candidate
-                admitted += 1
+            gated_by_hour.advance_to(feature_timestamp)
 
             if snapshot.current_demand_mw is None:
                 skipped += len(horizons_hours)
@@ -399,7 +384,7 @@ class ForecastDatasetService:
 
             for horizon_hours in horizons_hours:
                 target_timestamp = feature_timestamp + timedelta(hours=horizon_hours)
-                target_snapshot = snapshot_by_hour.get(target_timestamp)
+                target_snapshot = target_by_hour.get(target_timestamp)
                 if (
                     target_snapshot is None
                     or target_snapshot.current_demand_mw is None
@@ -442,7 +427,7 @@ class ForecastDatasetService:
         target_snapshot: ScadaGridSnapshot,
         target_timestamp: datetime,
         horizon_hours: int,
-        snapshot_by_hour: dict[datetime, ScadaGridSnapshot],
+        snapshot_by_hour: AsOfLookup[ScadaGridSnapshot],
         observation_timestamp: datetime,
         weather: Weather | None,
         forecast: Forecast | _HistoricalWeatherForecast | None,
@@ -612,7 +597,7 @@ class ForecastDatasetService:
         feature_timestamp: datetime,
         target_timestamp: datetime,
         horizon_hours: int,
-        snapshot_by_hour: dict[datetime, ScadaGridSnapshot],
+        snapshot_by_hour: AsOfLookup[ScadaGridSnapshot],
         observation_timestamp: datetime,
         weather: Weather | None,
         forecast: Forecast | _HistoricalWeatherForecast | None,
@@ -859,21 +844,21 @@ class ForecastDatasetService:
 
     @staticmethod
     def _lag_demand(
-        snapshot_by_hour: dict[datetime, ScadaGridSnapshot],
+        snapshot_by_hour: AsOfLookup[ScadaGridSnapshot],
         timestamp: datetime,
         lag_hours: int,
     ) -> float | None:
-        lagged = snapshot_by_hour.get(timestamp - timedelta(hours=lag_hours))
+        lagged = snapshot_by_hour.value_at(timestamp - timedelta(hours=lag_hours))
         return lagged.current_demand_mw if lagged is not None else None
 
     @staticmethod
     def _target_lag_demand(
-        snapshot_by_hour: dict[datetime, ScadaGridSnapshot],
+        snapshot_by_hour: AsOfLookup[ScadaGridSnapshot],
         target_timestamp: datetime,
         feature_timestamp: datetime,
         lag_hours: int,
     ) -> float | None:
-        lagged = snapshot_by_hour.get(target_timestamp - timedelta(hours=lag_hours))
+        lagged = snapshot_by_hour.value_at(target_timestamp - timedelta(hours=lag_hours))
         if (
             lagged is None
             or lagged.current_demand_mw is None
@@ -884,12 +869,12 @@ class ForecastDatasetService:
 
     @staticmethod
     def _lag_value(
-        snapshot_by_hour: dict[datetime, ScadaGridSnapshot],
+        snapshot_by_hour: AsOfLookup[ScadaGridSnapshot],
         timestamp: datetime,
         field_name: str,
         lag_hours: int,
     ) -> float | None:
-        lagged = snapshot_by_hour.get(timestamp - timedelta(hours=lag_hours))
+        lagged = snapshot_by_hour.value_at(timestamp - timedelta(hours=lag_hours))
         if lagged is None:
             return None
         value = getattr(lagged, field_name, None)
@@ -897,13 +882,13 @@ class ForecastDatasetService:
 
     @staticmethod
     def _rolling_average(
-        snapshot_by_hour: dict[datetime, ScadaGridSnapshot],
+        snapshot_by_hour: AsOfLookup[ScadaGridSnapshot],
         timestamp: datetime,
         window_hours: int,
     ) -> float | None:
         values: list[float] = []
         for offset in range(window_hours):
-            row = snapshot_by_hour.get(timestamp - timedelta(hours=offset))
+            row = snapshot_by_hour.value_at(timestamp - timedelta(hours=offset))
             if row is not None and row.current_demand_mw is not None:
                 values.append(row.current_demand_mw)
         if not values:
@@ -912,14 +897,14 @@ class ForecastDatasetService:
 
     @staticmethod
     def _rolling_value(
-        snapshot_by_hour: dict[datetime, ScadaGridSnapshot],
+        snapshot_by_hour: AsOfLookup[ScadaGridSnapshot],
         timestamp: datetime,
         field_name: str,
         window_hours: int,
     ) -> float | None:
         values: list[float] = []
         for offset in range(window_hours):
-            row = snapshot_by_hour.get(timestamp - timedelta(hours=offset))
+            row = snapshot_by_hour.value_at(timestamp - timedelta(hours=offset))
             value = getattr(row, field_name, None) if row is not None else None
             if value is not None:
                 values.append(float(value))
@@ -929,7 +914,7 @@ class ForecastDatasetService:
 
     @staticmethod
     def _same_hour_average(
-        snapshot_by_hour: dict[datetime, ScadaGridSnapshot],
+        snapshot_by_hour: AsOfLookup[ScadaGridSnapshot],
         timestamp: datetime,
         day_count: int,
     ) -> float | None:
@@ -937,7 +922,7 @@ class ForecastDatasetService:
             row.current_demand_mw
             for day_offset in range(1, day_count + 1)
             if (
-                row := snapshot_by_hour.get(
+                row := snapshot_by_hour.value_at(
                     timestamp - timedelta(hours=24 * day_offset)
                 )
             )
@@ -950,14 +935,14 @@ class ForecastDatasetService:
 
     @staticmethod
     def _target_same_hour_average(
-        snapshot_by_hour: dict[datetime, ScadaGridSnapshot],
+        snapshot_by_hour: AsOfLookup[ScadaGridSnapshot],
         target_timestamp: datetime,
         feature_timestamp: datetime,
         day_count: int,
     ) -> float | None:
         values: list[float] = []
         for day_offset in range(1, day_count + 1):
-            row = snapshot_by_hour.get(
+            row = snapshot_by_hour.value_at(
                 target_timestamp - timedelta(hours=24 * day_offset)
             )
             if (
@@ -972,14 +957,14 @@ class ForecastDatasetService:
 
     @staticmethod
     def _rolling_stddev(
-        snapshot_by_hour: dict[datetime, ScadaGridSnapshot],
+        snapshot_by_hour: AsOfLookup[ScadaGridSnapshot],
         timestamp: datetime,
         field_name: str,
         window_hours: int,
     ) -> float | None:
         values: list[float] = []
         for offset in range(window_hours):
-            row = snapshot_by_hour.get(timestamp - timedelta(hours=offset))
+            row = snapshot_by_hour.value_at(timestamp - timedelta(hours=offset))
             value = getattr(row, field_name, None) if row is not None else None
             if value is not None:
                 values.append(float(value))
@@ -992,12 +977,12 @@ class ForecastDatasetService:
     @classmethod
     def _rate(
         cls,
-        snapshot_by_hour: dict[datetime, ScadaGridSnapshot],
+        snapshot_by_hour: AsOfLookup[ScadaGridSnapshot],
         timestamp: datetime,
         field_name: str,
         lag_hours: int,
     ) -> float | None:
-        current = snapshot_by_hour.get(timestamp)
+        current = snapshot_by_hour.value_at(timestamp)
         current_value = getattr(current, field_name, None) if current is not None else None
         lagged_value = cls._lag_value(
             snapshot_by_hour,

@@ -662,3 +662,150 @@ Frontend suite: 13 tests pass. TypeScript compilation and production build pass.
 Not covered: the browser pane renders at a reduced scale in this environment, so
 these were confirmed by measurement and by a low-resolution capture rather than
 by close visual inspection.
+
+## 11. Retraining and Structural Hardening
+
+Three follow-up items were carried out in order: retrain against the corrected
+features, make the availability gate structural, and settle the timezone
+contract.
+
+| ID | Severity | Area | Finding |
+| --- | --- | --- | --- |
+| CR-036 | Medium | Forecast features | The availability gate was a convention each helper had to remember |
+| CR-037 | High | Time handling | Two hour-bucketing helpers truncated without converting timezone |
+| ML-021 | High | Model governance | The release gate compares against one selected baseline, not the strongest |
+
+### 11.1 Retraining Against Corrected Features
+
+The dataset was rebuilt after `CR-001` and `CR-021`: 23,217 direct-horizon rows
+from 5,832 hourly snapshots, 63 skipped.
+
+Holdout results per horizon:
+
+| Horizon | Selected method | MAE MW | Status |
+| --- | --- | --- | --- |
+| 1h | Ridge + SimilarPeriods | 18.52 | ML_ACTIVE |
+| 2h | LoadStateResidual HistGradientBoosting + SimilarPeriods | 21.43 | ML_ACTIVE |
+| 3h | similar_periods | 34.51 | BASELINE_ACTIVE |
+| 4h | LoadStateResidual HistGradientBoosting + SimilarPeriods | 25.85 | ML_ACTIVE |
+| 5h | ExtraTrees + SimilarPeriods | 28.08 | ML_ACTIVE |
+| 6h | ExtraTrees + SimilarPeriods | 28.52 | ML_ACTIVE |
+
+**No frozen artifact was produced.** `FrozenModelArtifactService.export` requires
+a validated ML candidate at every horizon and raised
+`Validated ML artifact missing horizons: [3]`. The gate behaved correctly and
+the existing artifact on disk was left untouched, verified by hash.
+
+The previously recorded figures of 22.50, 23.32, 25.18, 26.48, 27.48, and
+26.50 MW were measured on leaky features and are not comparable.
+
+### 11.2 ML-021 The Release Gate Uses the Wrong Baseline
+
+This is the most consequential result of the retrain and it is unresolved.
+
+`_select_best_baseline` chooses the lowest-MAE baseline on the walk-forward
+validation folds, and that choice becomes the comparison the ML gate must beat.
+It selected `similar_periods` at every horizon. On the untouched chronological
+holdout, `seasonal_naive_weekly` is materially better:
+
+| Horizon | Released model MAE | seasonal_naive_weekly MAE | Gate compared against |
+| --- | --- | --- | --- |
+| 1h | 18.52 | 25.72 | similar_periods 31.04 |
+| 2h | 21.43 | 25.88 | similar_periods 32.45 |
+| 3h | 34.51 | **26.14** | similar_periods 34.51 |
+| 4h | 25.85 | 25.88 | similar_periods 36.94 |
+| 5h | 28.08 | **26.19** | similar_periods 37.08 |
+| 6h | 28.52 | **25.64** | similar_periods 37.41 |
+
+At 3h, 5h, and 6h a trivial same-hour-last-week predictor beats the selected
+model, while the release status still reads `ML_ACTIVE, beats baseline` because
+the comparison is made against a weaker baseline. At 4h the two are level.
+
+`NEXT_TASKS.md` states that a model must beat chronological baselines before
+activation. That rule is currently satisfied against one baseline rather than
+the best available one, so it does not deliver what it promises.
+
+No code was changed for this. Choosing the comparison baseline is a model
+governance decision under `ML-003` and `ML-016` and needs an owner. Until it is
+resolved, the per-horizon activation decisions should not be treated as
+approved.
+
+### 11.3 CR-036 Structural Availability Gate
+
+Feature helpers previously received a plain hour-keyed `dict` and were expected
+to check `available_at` themselves. Two defects of that exact shape were found,
+the second in code written after the first was fixed, so the convention is not
+sufficient.
+
+`app/services/as_of_lookup.py` introduces `AsOfLookup`. It owns the cutoff,
+admits an entry only once its availability has passed, and exposes `value_at`
+rather than `get` so a raw dict cannot be substituted silently. It refuses a
+read before a cutoff is set and refuses a cutoff that moves backwards. A
+rolling mode admits entries in availability order as the issue clock advances,
+keeping the training build at O(n log n).
+
+All three feature-row construction sites now use it:
+
+```text
+forecast_dataset_service._build_rows                  rolling cutoff
+forecast_dataset_service._inference_rows_from_collections   fixed cutoff
+live_scada_feature_service.build                      fixed cutoff
+```
+
+The ungated observation map is retained in `_build_rows` under the distinct
+name `target_by_hour`, used only for the target lookup, which deliberately
+requires a target that was *not* available at feature time.
+
+Tests are in `backend/tests/test_as_of_lookup.py`, including a check that the
+rolling admission cannot diverge from a filter-then-rebuild.
+
+This refactor is behaviour-preserving. The rebuilt dataset produced an
+identical row count and an identical feature fingerprint
+(`43d7c33ce117355d35f2f86a37dd5362c000131b0f82499946c06d29ab629cb8`) before and
+after, so the retrained results in section 11.1 remain valid.
+
+### 11.4 CR-037 Timezone Contract
+
+`KR-009` is resolved and narrower than the register implied. Only two helpers
+were unsafe:
+
+| Helper | Before | Behaviour |
+| --- | --- | --- |
+| `forecast_dataset_service._hour_key` | converted via `_local_naive` | safe |
+| `batch_scada_grid_provider._local_naive` | converted | safe |
+| `scada_snapshot_service._hour_bucket` | `replace(minute=0, ...)` | kept the UTC hour |
+| `scada_alignment_service._hour_key` / `_ceil_hour` | `replace(tzinfo=None)` | discarded the offset |
+
+`replace(tzinfo=None)` is not a conversion. It keeps the wall-clock fields and
+drops the offset, which is exactly the four-hour shift the register warned
+about.
+
+`app/services/trinidad_time.py` now states the contract: any datetime read from
+the database is normalised to naive Trinidad local time before it is truncated,
+bucketed, or compared. `hour_floor` and `hour_ceil` convert and then truncate,
+so a caller cannot truncate an unconverted value. Trinidad observes UTC-04:00
+year round with no daylight saving, so naive local is unambiguous.
+
+`ScadaSnapshotService` also normalises both interval bounds once at the point
+they enter the overlap computation. Without that, the normalised bucket key
+would be compared against an unnormalised interval end and raise.
+
+No schema migration was required. The columns remain `DateTime(timezone=True)`.
+
+Tests in `backend/tests/test_trinidad_time.py` feed aware UTC values, which is
+what a PostgreSQL read looks like, so the regression is caught without needing
+PostgreSQL. A PostgreSQL integration run is still outstanding under `TST-009`.
+
+### 11.5 Verification
+
+```powershell
+venv\Scripts\python.exe -m pytest -q
+venv\Scripts\python.exe -m alembic check
+```
+
+Result: 240 tests pass, no new upgrade operations. The suite was 227 before
+this work; 13 tests were added across `test_as_of_lookup.py` and
+`test_trinidad_time.py`.
+
+Not performed: no frozen artifact was exported, no PostgreSQL run was executed,
+and the `ML-021` baseline question was not decided.

@@ -18,6 +18,7 @@ from app.services.scada_data_contract import (
     interval_anomalies,
     normalize_quality,
 )
+from app.services.trinidad_time import hour_floor, local_naive
 
 logger = logging.getLogger(__name__)
 
@@ -151,6 +152,13 @@ class ScadaSnapshotService:
             end_time = _measurement_value(measurement, "end_time")
             if field_name is None or not isinstance(start_time, datetime):
                 continue
+            # Normalise both interval bounds once, here at the boundary, so all
+            # overlap arithmetic below runs in naive Trinidad local time. A
+            # PostgreSQL read supplies aware values; mixing them with the
+            # normalised bucket keys would raise on comparison.
+            start_time = local_naive(start_time)
+            if isinstance(end_time, datetime):
+                end_time = local_naive(end_time)
             value = float(_measurement_value(measurement, "avg_value"))
             quality = str(_measurement_value(measurement, "quality") or "unknown").strip()
             normalized_quality = quality.lower()
@@ -415,7 +423,10 @@ class ScadaSnapshotService:
 
 
 def _hour_bucket(value: datetime) -> datetime:
-    return value.replace(minute=0, second=0, microsecond=0)
+    # Normalise before truncating. Truncating an aware value straight from a
+    # PostgreSQL `timestamptz` column would keep the UTC hour and shift every
+    # bucket by the Trinidad offset. See app/services/trinidad_time.py.
+    return hour_floor(value)
 
 
 def _measurement_value(
