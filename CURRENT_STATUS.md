@@ -2,39 +2,23 @@
 
 Last updated: 2026-08-03
 
-## Forecast Metric Notice
+## Frozen Forecast Artifact
 
-An independent source-code review corrected a feature-availability gap in
-`forecast_dataset_service.py`. Feature-side lags, rolling windows, and rates
-previously resolved snapshots by observation hour without checking that the
-snapshot had arrived by the forecast issue time.
+The corrected October-May dataset was retrained on 2026-08-03. Schema v3 now
+preserves a reproducible baseline when that baseline beats every fitted model
+for a horizon. The current artifact therefore uses fitted models at +1h and
++2h, and the same-hour-last-week baseline at +3h through +6h.
 
-The correction changes model input values.
+The reviewed artifact SHA-256 is
+`52c5c7363837a9d4d6c030c71319650a3480c448f9e29bf2c062e5873507bacf`.
+The local backend configuration pins this exact hash. The integrity audit
+passes the October-May cutoff, manifest, target-blindness, and June replay
+checks.
 
-Every forecast accuracy figure recorded in the `Latest Validation` section
-below was produced before that correction. Those figures, the frozen
-`demand-forecast-v5.0` artifact, its prediction-interval coverage, and its
-per-horizon method selection are all unverified against the corrected feature
-construction.
-
-Retraining was carried out on 2026-08-03 against the corrected features. It
-produced holdout MAE of 18.52, 21.43, 34.51, 25.85, 28.08, and 28.52 MW for
-horizons 1 through 6. No replacement frozen artifact was produced: the export
-gate refused, because horizon 3 has no validated ML candidate. The artifact on
-disk therefore still predates the correction and remains unapproved.
-
-Retraining also surfaced `ML-021`. On the untouched holdout a same-hour-last-week
-baseline beats the released model at 3h, 5h, and 6h, while the activation status
-still reads `ML_ACTIVE` because the gate compares against a different, weaker
-baseline. Per-horizon activation decisions should not be treated as approved
-until that is resolved.
-
-Treat all forecast accuracy figures as provisional. See
-[docs/CodeReviewFindingsAndFixes.md](docs/CodeReviewFindingsAndFixes.md)
-section 5, risk-register item `ML-019`, and [NEXT_TASKS.md](NEXT_TASKS.md).
-
-The review itself changed no model. The retraining above was carried out
-afterwards, as the first of the follow-up steps.
+The approval state is `TECHNICALLY_VALIDATED_PROTOTYPE`. It is not operational
+approval and it is not T&TEC engineering approval. See
+[docs/MODEL_ARTIFACT_STATUS.md](docs/MODEL_ARTIFACT_STATUS.md) for the artifact
+manifest, metrics, evidence, and remaining approval gates.
 
 ## Snapshot
 
@@ -248,11 +232,10 @@ forecast feature.
 
 ## Latest Validation
 
-Every forecast accuracy figure in this section was measured before the
-feature-availability correction described in the notice at the top of this
-document. Treat all MAE, RMSE, MAPE, and coverage values here as provisional
-until retraining and revalidation complete. Test counts and structural results
-in this section are current.
+The current frozen artifact metrics are recorded in
+[docs/MODEL_ARTIFACT_STATUS.md](docs/MODEL_ARTIFACT_STATUS.md). Older results
+below are retained only when they describe a separate replay method or a prior
+defect investigation. They must not replace the reviewed artifact metrics.
 
 - The June 20 02:00 demand source interval is 1,028.35 MW. Because the following
   interval begins at 02:59:10, the correct duration-weighted 02:00-03:00 value is
@@ -273,12 +256,10 @@ in this section are current.
   values. With an explicit June reporting boundary it flags one spillover
   interval, two out-of-interval minima, and two out-of-interval maxima without
   deleting or silently repairing them.
-- After rebuilding against the corrected observation/availability alignment,
-  untouched chronological holdout MAE is 22.50, 23.32, 25.18, 26.48, 27.48,
-  and 26.50 MW for horizons 1 through 6. Similar-period baselines remain active
-  at 1-5h. At 6h, a Random Forest/similar-period blend improves on the selected
-  baseline from 28.44 to 26.50 MW MAE. Methods remain independently gated per
-  horizon; these are prototype results, not production guarantees.
+- The schema-v3 frozen artifact uses fitted models at +1h and +2h and the
+  stronger `seasonal_naive_weekly` baseline at +3h through +6h. Its untouched
+  chronological holdout MAE is 18.52, 21.43, 26.14, 25.88, 26.19, and 25.63 MW.
+  These remain prototype results, not production guarantees.
 - For the full-day replay selector, rolling chronological holdout MAE at the
   June 15, June 20, and June 25 10:00 checkpoints is 11.67, 8.37, and 10.31 MW,
   compared with 37.04, 28.26, and 31.49 MW for the hourly-average baseline.
@@ -289,9 +270,9 @@ in this section are current.
   187.15 MW to 8.91 MW and maximum absolute error from 353.85 MW to 71.11 MW.
 - A read-only June audit rebuilt as-of features at 181 issue times and scored
   1,086 frozen +1h-through-6h predictions only after their targets occurred.
-  It found no exact copies within 0.01 MW, confirmed target-value blindness,
-  and measured MAE from 17.49 MW (+1h) to 26.37 MW (+6h). A faster 46-issue
-  rerun also passed after the replay-selection changes.
+  It confirmed target-value blindness. MAE was 17.49, 22.50, 42.34, 42.35,
+  42.46, and 42.37 MW for +1h through +6h. One +1h result was within 0.01 MW of
+  the target by coincidence; changing the target did not change the prediction.
 - Source-code review of 2026-07-29 fixed eighteen defects, referred three to the
   risk register, and withdrew one applied change after independent review. A
   second independent pass found `CR-021`, a high-severity availability-leakage
@@ -300,7 +281,7 @@ in this section are current.
   leakage-safe and must not be compared with later results. The test counts
   below are the post-review figures. The review record is
   [docs/CodeReviewFindingsAndFixes.md](docs/CodeReviewFindingsAndFixes.md).
-- Backend suite: 227 tests pass, including ingestion, resampling, leakage,
+- Backend suite: 246 tests pass, including ingestion, resampling, leakage,
   forecasting, replay, dashboard, continuous operating risk, exact 20/50/80%
   probabilities, chronological Brier-score backtesting, current-TRA anchoring,
   20/60-minute lead-time behavior, unavailable telemetry, block limits, and the

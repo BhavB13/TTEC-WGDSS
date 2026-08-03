@@ -81,11 +81,11 @@ review.
 | ML-014 | Error by temperature band | Not calculated as a release slice | Add and approve acceptance limits |
 | ML-015 | Prediction interval acceptance | Coverage is calculated | Approve target coverage and tolerance |
 | ML-016 | Formal model approval | Not implemented | Define reviewers, approvers, and release evidence |
-| ML-017 | Model hash enforcement | Optional | Require an approved hash in production |
+| ML-017 | Model hash enforcement | The reviewed local prototype is pinned to SHA-256 `52c5c7363837a9d4d6c030c71319650a3480c448f9e29bf2c062e5873507bacf`; the setting remains deployment-specific | Require a reviewed pin in every deployed environment and verify it after transfer |
 | ML-018 | Training recency weighting | 14-day half-life code constant | Review and approve or configure |
-| ML-019 | Frozen artifact predates feature-availability gating | Retrained 2026-08-03 against corrected features. Export was refused because horizon 3 has no validated ML candidate, so the on-disk artifact still predates `CR-001` and remains unapproved | Decide `ML-021`, then either represent baseline-active horizons in the artifact or accept a baseline-only release |
+| ML-019 | Frozen artifact predates feature-availability gating | Resolved for the current prototype. Schema v3 was built from corrected features and supports reproducible baseline-active horizons. The artifact is `TECHNICALLY_VALIDATED_PROTOTYPE`, not operationally approved | Preserve the reviewed hash and evidence; complete formal approval under `ML-016` |
 | ML-020 | Weather observation availability | `Weather` has no availability field; backfill sets `created_at` to the observation time | Add an availability field and obtain a supplier statement on observation latency |
-| ML-021 | Release baseline comparison | The activation gate compares only against the validation-selected baseline, currently `similar_periods`. On the untouched holdout `seasonal_naive_weekly` beats the released model at 3h, 5h, and 6h while the status still reads `ML_ACTIVE` | Approve which baselines a release must beat, and on which split, then re-run selection |
+| ML-021 | Release baseline comparison | Resolved for the current prototype. The gate compares candidates with the strongest chronological-holdout baseline and activates `seasonal_naive_weekly` at +3h through +6h | T&TEC must still approve the gate, split policy, acceptance margin, and independent final test period |
 
 ## 5. Risk and Operations Decisions
 

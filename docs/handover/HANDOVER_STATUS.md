@@ -66,7 +66,7 @@ or live SCADA/OSI connection was exercised by these checks.
 | Generation block roster and constraints | Unconfirmed | Generation Operations | Approve MW, count, lead/ramp/outage constraints |
 | Shutdown planning rules | Not implemented | Generation Operations | Define minimum run/down, ramps, lead, verification |
 | Read-only OSI/historian connector | Not implemented | OT/OSI Integration | Select approved interface and boundary |
-| Frozen fitted model artifact | Missing | ML owner | Implement reproducible packaging/signing/release |
+| Frozen fitted model artifact | Technically validated prototype | ML owner | Transfer and verify the reviewed schema-v3 artifact and hash; obtain formal operational approval |
 | Model registry/approval workflow | Missing | ML Governance | Select registry and approval record |
 | PostgreSQL deployment/data migration | Unverified | Database/Infrastructure | Build/test non-production PostgreSQL migration |
 | Authentication/RBAC | Not implemented | Identity/Security + App team | Approve identity integration and enforce roles |
@@ -85,8 +85,9 @@ or live SCADA/OSI connection was exercised by these checks.
 1. Complete the SCADA/OSI confirmation register.
 2. Obtain representative approved history and genuine forecast issuance data.
 3. Reproduce the full import/train/validate pipeline from hashes.
-4. Package a frozen model artifact with exact features, preprocessing, periods,
-   metrics, code commit, and hash.
+4. Complete the schema-v3 artifact package with the source commit and dependency
+   manifest, then obtain formal model approval. See
+   `../MODEL_ARTIFACT_STATUS.md` for the reviewed prototype hash and evidence.
 5. Select and approve the read-only OT/IT integration pattern.
 6. Implement authentication, TLS, secrets, PostgreSQL, backup, and monitoring
    in a non-production environment.

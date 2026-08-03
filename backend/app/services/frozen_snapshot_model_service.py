@@ -38,6 +38,23 @@ from app.services.trinidad_time import local_naive
 
 ARTIFACT_SCHEMA_V1 = "wgdss-frozen-demand-model-v1"
 LATEST_ALLOWED_TRAINING_DATE = datetime.fromisoformat("2026-05-31T23:59:59")
+FROZEN_MODEL_VALIDATION_STATUS = "TECHNICALLY_VALIDATED_PROTOTYPE"
+FROZEN_MODEL_UNPINNED_STATUS = "UNPINNED_PROTOTYPE"
+
+
+def frozen_artifact_validation_status(
+    metadata: FrozenModelMetadata,
+) -> str:
+    """Return an integrity status without implying operational approval."""
+
+    if metadata.status != "READY":
+        return metadata.status
+    expected_hash = settings.FROZEN_DEMAND_MODEL_ARTIFACT_SHA256.strip().lower()
+    if not expected_hash:
+        return FROZEN_MODEL_UNPINNED_STATUS
+    if not metadata.artifact_hash or metadata.artifact_hash.lower() != expected_hash:
+        return "ARTIFACT_HASH_MISMATCH"
+    return FROZEN_MODEL_VALIDATION_STATUS
 
 
 class FrozenSnapshotModelService:

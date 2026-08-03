@@ -2,14 +2,12 @@
 
 ## Recommended Order
 
-1. Rebuild the derived forecast dataset and retrain the frozen artifact against
-   the corrected feature-availability gating applied on 2026-07-29. The current
-   `demand-forecast-v5.0` artifact and every recorded accuracy figure predate
-   that correction and are unverified. Re-run per-horizon chronological
-   baseline comparison and prediction-interval coverage, then record the
-   results as a new release. Do not present the existing figures as validated.
-   See `ML-019` and
-   [docs/CodeReviewFindingsAndFixes.md](docs/CodeReviewFindingsAndFixes.md).
+1. Complete formal model approval for the technically validated schema-v3
+   prototype. Review the pinned manifest and metrics in
+   [docs/MODEL_ARTIFACT_STATUS.md](docs/MODEL_ARTIFACT_STATUS.md), define
+   acceptance limits, assign approvers, and preserve a permanently untouched
+   final test period. Do not present repository validation as operational or
+   T&TEC engineering approval.
 2. Decide the timezone storage contract before any PostgreSQL deployment.
    Hour bucketing currently assumes SQLite returns stored wall-clock field
    values. See `KR-009`.

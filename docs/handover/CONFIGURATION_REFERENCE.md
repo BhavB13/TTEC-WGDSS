@@ -168,6 +168,17 @@ The aggregate capacity planner below is the clearer what-if configuration.
 | `LIVE_SCADA_SESSION_ROOT` | `var/live_scada_sessions` | Ignored generated artifacts |
 | `LIVE_SCADA_MODEL_ARTIFACT_PATH` | empty | Optional frozen joblib artifact |
 
+## Frozen Demand Artifact
+
+| Variable | Code default | Note |
+|---|---|---|
+| `FROZEN_DEMAND_MODEL_ARTIFACT_PATH` | `var/models/wgdss-demand-v5.joblib` | Shared inference-only artifact path |
+| `FROZEN_DEMAND_MODEL_ARTIFACT_SHA256` | empty | Must contain the reviewed deployment hash before a managed deployment |
+
+The current local prototype pin and approval limits are recorded in
+`../MODEL_ARTIFACT_STATUS.md`. The hash is an integrity control. It does not
+grant operational approval.
+
 ## Frontend
 
 | Variable | Default | Note |

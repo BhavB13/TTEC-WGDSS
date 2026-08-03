@@ -61,9 +61,10 @@ Run from the inspected worktree on 2026-07-23:
 - Frontend: `4` test files and `12` tests passed
 - Frontend: TypeScript check and Vite production build passed
 
-These commands validate current automated coverage. They did not test
-PostgreSQL, external provider availability, a production deployment, a live
-SCADA connector, or a frozen July model artifact.
+These commands validate the 2026-07-23 automated coverage. They did not test
+PostgreSQL, external provider availability, a production deployment, or a live
+SCADA connector. The later shared schema-v3 prototype artifact is documented in
+`../MODEL_ARTIFACT_STATUS.md`; it is not a July-trained artifact.
 
 ## Continuous Integration
 
@@ -136,8 +137,9 @@ The experiment must verify:
 - preprocessing was not refit;
 - session artifacts remain outside normal tables.
 
-Without a ready frozen artifact and later actuals, the experiment demonstrates
-plumbing, not forecast accuracy.
+The current shared frozen artifact is ready and pinned for prototype use. The
+experiment still demonstrates model behavior rather than forecast accuracy
+when no later actuals are available for scoring.
 
 ## Release Checklist
 

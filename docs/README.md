@@ -45,6 +45,7 @@ Use these terms consistently:
 17. [KnownRisksAndOpenDecisions.md](KnownRisksAndOpenDecisions.md)
 18. [RequirementsTraceabilityMatrix.md](RequirementsTraceabilityMatrix.md)
 19. [HandoverChecklist.md](HandoverChecklist.md)
+20. [MODEL_ARTIFACT_STATUS.md](MODEL_ARTIFACT_STATUS.md)
 
 ## Canonical Document Set
 
@@ -76,6 +77,7 @@ Use these terms consistently:
 | [RequirementsTraceabilityMatrix.md](RequirementsTraceabilityMatrix.md) | Requirement-to-code and test mapping |
 | [DocumentationAuditReport.md](DocumentationAuditReport.md) | Documentation inventory and findings |
 | [CodeReviewFindingsAndFixes.md](CodeReviewFindingsAndFixes.md) | Source-review defects, applied fixes, and verification |
+| [MODEL_ARTIFACT_STATUS.md](MODEL_ARTIFACT_STATUS.md) | Reviewed frozen artifact manifest, hash, technical state, evidence, and approval limits |
 
 ## Existing Reference Material
 

@@ -1,12 +1,19 @@
 from __future__ import annotations
 
 from datetime import datetime
+import hashlib
 from pathlib import Path
 
 import joblib
+import pytest
 
 from app.core.config import settings
-from app.services.frozen_snapshot_model_service import FrozenSnapshotModelService
+from app.services.frozen_snapshot_model_service import (
+    FROZEN_MODEL_UNPINNED_STATUS,
+    FROZEN_MODEL_VALIDATION_STATUS,
+    FrozenSnapshotModelService,
+    frozen_artifact_validation_status,
+)
 from app.models.demand_forecast import ForecastTrainingRow
 from app.services.demand_forecast_model_service import (
     FEATURE_COLUMNS,
@@ -25,6 +32,11 @@ class CanonicalPredictOnlyEstimator:
 
     def fit(self, *_args, **_kwargs):  # pragma: no cover - must never run
         raise AssertionError("fit must not be called")
+
+
+@pytest.fixture(autouse=True)
+def _disable_deployment_pin_for_temporary_artifacts(monkeypatch):
+    monkeypatch.setattr(settings, "FROZEN_DEMAND_MODEL_ARTIFACT_SHA256", "")
 
 
 def _valid_v2_artifact(row: ForecastTrainingRow) -> dict[str, object]:
@@ -253,6 +265,51 @@ def test_corrupt_unpinned_artifact_fails_closed(monkeypatch, tmp_path: Path):
     assert metadata.status == "INVALID_ARTIFACT"
     assert metadata.preprocessing_refit is False
     assert any("could not be loaded" in warning for warning in metadata.warnings)
+
+
+def test_ready_unpinned_artifact_is_not_reported_as_validated(tmp_path: Path):
+    row = ForecastTrainingRow(
+        feature_timestamp=datetime(2026, 6, 1, 10),
+        horizon_hours=1,
+        target_timestamp=datetime(2026, 6, 1, 11),
+        target_demand_mw=1010.0,
+        current_demand_mw=1000.0,
+        source_quality_status="GOOD",
+    )
+    path = tmp_path / "unpinned.joblib"
+    joblib.dump(_valid_v2_artifact(row), path)
+
+    metadata = FrozenSnapshotModelService(path).metadata()
+
+    assert metadata.status == "READY"
+    assert frozen_artifact_validation_status(metadata) == FROZEN_MODEL_UNPINNED_STATUS
+
+
+def test_reviewed_hash_reports_technically_validated_prototype(
+    monkeypatch,
+    tmp_path: Path,
+):
+    row = ForecastTrainingRow(
+        feature_timestamp=datetime(2026, 6, 1, 10),
+        horizon_hours=1,
+        target_timestamp=datetime(2026, 6, 1, 11),
+        target_demand_mw=1010.0,
+        current_demand_mw=1000.0,
+        source_quality_status="GOOD",
+    )
+    path = tmp_path / "reviewed.joblib"
+    joblib.dump(_valid_v2_artifact(row), path)
+    expected_hash = hashlib.sha256(path.read_bytes()).hexdigest()
+    monkeypatch.setattr(
+        settings,
+        "FROZEN_DEMAND_MODEL_ARTIFACT_SHA256",
+        expected_hash,
+    )
+
+    metadata = FrozenSnapshotModelService(path).metadata()
+
+    assert metadata.status == "READY"
+    assert frozen_artifact_validation_status(metadata) == FROZEN_MODEL_VALIDATION_STATUS
 
 
 def test_v2_prediction_is_repeatable_without_mutating_artifact(tmp_path: Path):

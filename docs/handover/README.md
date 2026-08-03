@@ -56,9 +56,10 @@ When documents disagree, use this order:
 6. Older design documents.
 
 Older files may describe intended architecture or superseded terminology. In
-particular, the repository contains no XGBoost dependency or implementation,
-no production historian connector, and no frozen fitted model artifact for the
-July experiment.
+particular, the repository contains no XGBoost dependency or implementation
+and no production historian connector. A reviewed schema-v3 artifact now exists
+for the shared inference path. The July experiment does not have a separately
+trained artifact. See `../MODEL_ARTIFACT_STATUS.md`.
 
 ## Quick Local Start
 

@@ -176,7 +176,7 @@ before retraining.
 
 ## Frozen Model Release
 
-The direct 1-6 hour operational model is released as an inference-only artifact.
+The direct 1-6 hour prototype is packaged as an inference-only artifact.
 Generate it only after the October-May rows and stored model-selection evidence
 have passed review:
 
@@ -187,20 +187,27 @@ venv\Scripts\python.exe scripts\export_frozen_demand_model.py `
 ```
 
 The command prints the artifact SHA-256, schema, model version, exact training
-range, row count, and horizons. The loader rejects a training end after May 31,
-2026 or metadata indicating that a new snapshot entered training. Joblib files
-are deployment artifacts and are intentionally excluded from Git.
+range, row count, and horizons. Schema v3 can package either a validated fitted
+model or a reproducible baseline for each horizon. The loader rejects a
+training end after May 31, 2026 or metadata indicating that a new snapshot
+entered training. Joblib files are deployment artifacts and are intentionally
+excluded from Git.
 
 After release review, pin the exact printed hash in `backend/.env`:
 
 ```dotenv
 FROZEN_DEMAND_MODEL_ARTIFACT_PATH=var/models/wgdss-demand-v5.joblib
-FROZEN_DEMAND_MODEL_ARTIFACT_SHA256=<reviewed-sha256>
+FROZEN_DEMAND_MODEL_ARTIFACT_SHA256=52c5c7363837a9d4d6c030c71319650a3480c448f9e29bf2c062e5873507bacf
 ```
 
 The hash is verified before deserialization. A missing, corrupt, incompatible,
 post-May-trained, or hash-mismatched artifact makes direct operational
 forecasting unavailable. It must not trigger runtime retraining.
+
+The reviewed artifact state is `TECHNICALLY_VALIDATED_PROTOTYPE`. This means
+that repository integrity and historical replay checks passed. It does not
+mean operational approval or T&TEC engineering approval. Read
+`docs/MODEL_ARTIFACT_STATUS.md` before transferring or replacing the artifact.
 
 ## Intermittent SCADA Export Batch
 

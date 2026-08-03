@@ -250,10 +250,14 @@ Pin the reviewed artifact:
 
 ```dotenv
 FROZEN_DEMAND_MODEL_ARTIFACT_PATH=var/models/wgdss-demand-v5.joblib
-FROZEN_DEMAND_MODEL_ARTIFACT_SHA256=<APPROVED_SHA256>
+FROZEN_DEMAND_MODEL_ARTIFACT_SHA256=<REVIEWED_DEPLOYMENT_SHA256>
 ```
 
 Restart the backend after a model configuration change.
+
+For the current technically validated prototype, use the exact hash recorded in
+[MODEL_ARTIFACT_STATUS.md](MODEL_ARTIFACT_STATUS.md). Do not reuse that hash for
+a different file or treat the pin as operational approval.
 
 Confirm model status before releasing traffic.
 

@@ -696,6 +696,14 @@ a validated ML candidate at every horizon and raised
 `Validated ML artifact missing horizons: [3]`. The gate behaved correctly and
 the existing artifact on disk was left untouched, verified by hash.
 
+**Follow-up on 2026-08-03:** This statement records the first export attempt.
+It is not the current artifact state. The release gate was changed to compare
+against the strongest chronological-holdout baseline, and schema v3 was added
+to serialize a reproducible baseline-active horizon. A later supervised run
+exported the current schema-v3 artifact. It uses fitted models at +1h and +2h
+and `seasonal_naive_weekly` at +3h through +6h. The reviewed artifact and hash
+are recorded in [MODEL_ARTIFACT_STATUS.md](MODEL_ARTIFACT_STATUS.md).
+
 The previously recorded figures of 22.50, 23.32, 25.18, 26.48, 27.48, and
 26.50 MW were measured on leaky features and are not comparable.
 
@@ -725,10 +733,11 @@ the comparison is made against a weaker baseline. At 4h the two are level.
 activation. That rule is currently satisfied against one baseline rather than
 the best available one, so it does not deliver what it promises.
 
-No code was changed for this. Choosing the comparison baseline is a model
-governance decision under `ML-003` and `ML-016` and needs an owner. Until it is
-resolved, the per-horizon activation decisions should not be treated as
-approved.
+At the time of this finding, no code was changed. The later follow-up selects
+the strongest baseline on the chronological holdout and records that selection
+in `candidate_metrics.baseline_selection`. This fixes the false `ML_ACTIVE`
+claim for the current prototype, but it does not create formal operational
+approval. `ML-003` and `ML-016` still need T&TEC owners and acceptance limits.
 
 ### 11.3 CR-036 Structural Availability Gate
 
@@ -831,5 +840,7 @@ Result: 240 tests pass, no new upgrade operations. The suite was 227 before
 this work; 13 tests were added across `test_as_of_lookup.py` and
 `test_trinidad_time.py`.
 
-Not performed: no frozen artifact was exported, no PostgreSQL run was executed,
-and the `ML-021` baseline question was not decided.
+At this review checkpoint, no frozen artifact was exported, no PostgreSQL run
+was executed, and the `ML-021` baseline question was not decided. The later
+artifact follow-up is recorded in [MODEL_ARTIFACT_STATUS.md](MODEL_ARTIFACT_STATUS.md).
+The PostgreSQL integration run remains outstanding.

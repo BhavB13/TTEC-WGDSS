@@ -13,6 +13,20 @@ Branch: `experiment/live-scada-snapshot`
 WGDSS remains read-only decision support. `BATCH_SCADA_EXPORT` means periodic
 file ingestion, not a continuous or approved T&TEC historian connection.
 
+## Current Artifact Follow-up
+
+The artifact values in the original audit below are historical evidence for
+the schema-v2 export reviewed on 2026-07-26. They are not the current deployment
+pin.
+
+On 2026-08-03, the corrected feature pipeline produced a schema-v3 artifact.
+Schema v3 can preserve a reproducible baseline-active horizon. The current
+artifact uses fitted models at +1h and +2h and
+`seasonal_naive_weekly` at +3h through +6h. Its reviewed SHA-256 is
+`52c5c7363837a9d4d6c030c71319650a3480c448f9e29bf2c062e5873507bacf`.
+Its state is `TECHNICALLY_VALIDATED_PROTOTYPE`, not operationally approved.
+See [MODEL_ARTIFACT_STATUS.md](MODEL_ARTIFACT_STATUS.md).
+
 ## Phase Evidence
 
 | Phase | Implementation evidence | Test evidence | Status |

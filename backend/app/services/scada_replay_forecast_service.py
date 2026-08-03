@@ -15,7 +15,10 @@ from app.models.demand_forecast import ScadaReplayForecastResult
 from app.models.scada import ScadaGridSnapshot
 from app.services.demand_forecast_model_service import MODEL_VERSION
 from app.services.as_of_forecast_feature_service import AsOfForecastFeatureService
-from app.services.frozen_snapshot_model_service import FrozenSnapshotModelService
+from app.services.frozen_snapshot_model_service import (
+    FrozenSnapshotModelService,
+    frozen_artifact_validation_status,
+)
 
 
 TRINIDAD_TZ = ZoneInfo("America/Port_of_Spain")
@@ -152,7 +155,7 @@ class ScadaReplayForecastService:
                         ),
                         ml_beats_baseline=True,
                         feature_profile=metadata.feature_profile or "unknown",
-                        validation_status="RELEASED",
+                        validation_status=frozen_artifact_validation_status(metadata),
                         training_span_hours=0,
                         train_row_count=(
                             metadata.training_row_count
