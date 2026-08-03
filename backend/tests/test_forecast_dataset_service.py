@@ -484,6 +484,38 @@ def test_forecast_dataset_builds_future_inference_from_latest_snapshot(tmp_path)
     assert rows[2].target_timestamp == _ts(9)
 
 
+def test_cutoff_inference_matches_the_unbounded_collection_build(tmp_path):
+    """The bounded query is a transport optimization, not a feature change."""
+    session_factory = _session_factory(tmp_path)
+    _seed_snapshots(session_factory, range(0, 8))
+    _seed_weather_and_forecast(session_factory, range(0, 10))
+    service = ForecastDatasetService(session_factory=session_factory)
+    cutoff = _ts(7)
+
+    snapshots, weather_by_hour, forecasts_by_hour = (
+        service._load_inference_collections()
+    )
+    unbounded = service._inference_rows_from_collections(
+        snapshots=snapshots,
+        weather_by_hour=weather_by_hour,
+        forecasts_by_hour=forecasts_by_hour,
+        horizons_hours=(1, 2),
+        available_at=cutoff,
+    )
+    bounded = service.build_inference_rows(horizons_hours=(1, 2), as_of=cutoff)
+
+    for horizon in (1, 2):
+        assert {
+            column.name: getattr(bounded[horizon], column.name)
+            for column in ForecastTrainingRow.__table__.columns
+            if column.name not in {"id", "created_at"}
+        } == {
+            column.name: getattr(unbounded[horizon], column.name)
+            for column in ForecastTrainingRow.__table__.columns
+            if column.name not in {"id", "created_at"}
+        }
+
+
 def test_forecast_dataset_batches_independent_as_of_boundaries(tmp_path):
     session_factory = _session_factory(tmp_path)
     _seed_snapshots(session_factory, range(0, 8))

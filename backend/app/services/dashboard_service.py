@@ -85,7 +85,10 @@ class DashboardService:
         selected_date: date | None = None,
     ) -> DashboardSnapshotResponse:
         replay_context = (
-            await asyncio.to_thread(self.demo_replay_service.get_dashboard_context)
+            await asyncio.to_thread(
+                self.demo_replay_service.get_dashboard_context,
+                force_refresh=force_refresh,
+            )
             if self.demo_replay_service is not None
             else None
         )

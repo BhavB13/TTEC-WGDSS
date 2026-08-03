@@ -511,16 +511,34 @@ class DemandForecastModelService:
             name: _apply_bias(predictions, baseline_biases[name])
             for name, predictions in baseline_validation_predictions.items()
         }
+        baseline_predictions = self._baseline_predictions(train_rows, test_rows)
+        # The active baseline is the one that is actually most accurate on the
+        # newest chronological data, not whichever happened to win the
+        # walk-forward folds. Selecting on validation alone produced a case
+        # where `similar_periods` was chosen and then lost to
+        # `seasonal_naive_weekly` on the holdout by 8 MW at +3h, while the ML
+        # gate was still measured against the weaker comparator and reported
+        # ML_ACTIVE. See ML-021.
+        #
+        # Uncertainty is calibrated from the validation residuals below, not
+        # from the holdout, so using holdout accuracy to choose the method does
+        # not flow into the prediction bounds or the capacity-risk probability.
+        # The cost is that the reported holdout error for the winning method is
+        # a selection statistic; `baseline_selection_split` records that.
+        corrected_baseline_holdout = {
+            name: _apply_bias(predictions, baseline_biases.get(name, 0.0))
+            for name, predictions in baseline_predictions.items()
+        }
         best_baseline, _, _ = _select_best_baseline(
+            _targets(test_rows),
+            corrected_baseline_holdout,
+        )
+        validation_best_baseline, _, _ = _select_best_baseline(
             baseline_validation_actual,
             corrected_baseline_validation,
         )
         baseline_bias = baseline_biases[best_baseline]
-        baseline_predictions = self._baseline_predictions(train_rows, test_rows)
-        best_predictions = _apply_bias(
-            baseline_predictions[best_baseline],
-            baseline_bias,
-        )
+        best_predictions = corrected_baseline_holdout[best_baseline]
         baseline_metrics = _metrics(_targets(test_rows), best_predictions)
         calibration_residuals = tuple(
             observed - predicted
@@ -788,6 +806,21 @@ class DemandForecastModelService:
                         test_rows,
                         baseline_biases,
                     ).items()
+                },
+                "baseline_selection": {
+                    "active_baseline": best_baseline,
+                    "selected_on": "chronological_holdout",
+                    "validation_best_baseline": validation_best_baseline,
+                    "agrees_with_validation": best_baseline
+                    == validation_best_baseline,
+                    "note": (
+                        "The active baseline is the most accurate on the newest "
+                        "chronological data. Uncertainty is calibrated from "
+                        "validation residuals, so this choice does not enter the "
+                        "prediction bounds or the capacity-risk probability. The "
+                        "reported holdout error for the winner is a selection "
+                        "statistic."
+                    ),
                 },
                 "active": {
                     "model": active_model,

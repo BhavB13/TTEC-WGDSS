@@ -140,6 +140,66 @@ def test_demo_seed_separates_year_archive_from_june_replay(replay_service):
         )
 
 
+def test_scada_cache_watermark_invalidates_replay_inference_caches(replay_service):
+    service, session_factory = replay_service
+    service.ensure_seeded()
+    service._forecast_cache = {"existing": object()}
+    service._frozen_replay_forecast_cache = {("existing", ()): []}
+    service._prior_hour_forecast_cache = {datetime(2025, 6, 1): object()}
+    service._scada_overlay_cache = {"existing": object()}
+    service._weather_forecast_cache = {"existing": object()}
+
+    with session_factory() as session:
+        service._refresh_scada_caches(session, force_refresh=False)
+        # A newly available SCADA snapshot must invalidate cached replay
+        # inference before the next snapshot response is assembled.
+        session.add(
+            ScadaGridSnapshot(
+                timestamp=datetime(2025, 6, 1),
+                available_at=datetime(2025, 6, 1, 1),
+                current_demand_mw=1000.0,
+                temperature_c=28.0,
+                spinning_reserve_mw=100.0,
+                available_capacity_mw=1400.0,
+                online_capacity_mw=1200.0,
+                reserve_margin_mw=400.0,
+                reserve_margin_percent=40.0,
+                online_spare_mw=200.0,
+                quality_status="GOOD",
+                missing_fields="",
+                coverage_percent=100.0,
+                source="cache-invalidation-test",
+            )
+        )
+        session.commit()
+        service._forecast_cache = {"existing": object()}
+        service._frozen_replay_forecast_cache = {("existing", ()): []}
+        service._prior_hour_forecast_cache = {datetime(2025, 6, 1): object()}
+        service._scada_overlay_cache = {"existing": object()}
+        service._weather_forecast_cache = {"existing": object()}
+        service._refresh_scada_caches(session, force_refresh=False)
+
+    assert service._forecast_cache == {}
+    assert service._frozen_replay_forecast_cache == {}
+    assert service._prior_hour_forecast_cache == {}
+    assert service._scada_overlay_cache == {}
+    assert service._weather_forecast_cache == {}
+
+    service._forecast_cache = {"existing": object()}
+    service._frozen_replay_forecast_cache = {("existing", ()): []}
+    service._prior_hour_forecast_cache = {datetime(2025, 6, 1): object()}
+    service._scada_overlay_cache = {"existing": object()}
+    service._weather_forecast_cache = {"existing": object()}
+    with session_factory() as session:
+        service._refresh_scada_caches(session, force_refresh=True)
+
+    assert service._forecast_cache == {}
+    assert service._frozen_replay_forecast_cache == {}
+    assert service._prior_hour_forecast_cache == {}
+    assert service._scada_overlay_cache == {}
+    assert service._weather_forecast_cache == {}
+
+
 def test_replay_window_clamps_to_quality_accepted_five_tag_evidence(tmp_path):
     engine = create_engine(f"sqlite:///{tmp_path / 'bounded-replay.db'}")
     Base.metadata.create_all(engine)

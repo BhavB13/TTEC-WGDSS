@@ -158,11 +158,23 @@ class DemoReplayService:
         )
         self.live_weather_service = live_weather_service
         self.replay_availability_service = ScadaReplayAvailabilityService()
-        self._forecast_cache: dict[tuple[datetime, tuple[str, ...]], object] = {}
+        self._forecast_cache: dict[object, object] = {}
+        self._frozen_replay_forecast_cache: dict[
+            tuple[
+                datetime,
+                tuple[int, int | None, datetime | None, datetime | None],
+            ],
+            list[ScadaReplayForecastResult],
+        ] = {}
         self._prior_hour_forecast_cache: dict[
             datetime,
             _PriorHourForecastEvidence,
         ] = {}
+        self._scada_overlay_cache: dict[object, object] = {}
+        self._weather_forecast_cache: dict[object, object] = {}
+        self._scada_cache_watermark: (
+            tuple[int, int | None, datetime | None, datetime | None] | None
+        ) = None
 
     def ensure_seeded(self, force: bool = False) -> int:
         if self.session_factory is SessionLocal:
@@ -185,11 +197,19 @@ class DemoReplayService:
             session.commit()
             return len(rows)
 
-    def get_dashboard_context(self) -> dict[str, object] | None:
+    def get_dashboard_context(
+        self,
+        *,
+        force_refresh: bool = False,
+    ) -> dict[str, object] | None:
         if not settings.DEMO_REPLAY_ENABLED:
             return None
         self.ensure_seeded()
         with self._lock, self.session_factory() as session:
+            scada_cache_watermark = self._refresh_scada_caches(
+                session,
+                force_refresh=force_refresh,
+            )
             state = self._state(session)
             self._advance_if_playing(state)
             observation_timestamp = state.cursor_at.replace(
@@ -204,7 +224,12 @@ class DemoReplayService:
             )
             if observation is None:
                 return None
-            scada_overlay = self._scada_overlay(session, state)
+            scada_overlay = self._scada_overlay(
+                session,
+                state,
+                scada_cache_watermark=scada_cache_watermark,
+                force_refresh=force_refresh,
+            )
             forecast_scada_overlay = self._available_scada_overlay(
                 scada_overlay,
                 state.cursor_at,
@@ -222,7 +247,11 @@ class DemoReplayService:
             generated_replay_forecasts = (
                 []
                 if persisted_replay_forecasts
-                else self._frozen_replay_forecasts(active_observation)
+                else self._frozen_replay_forecasts(
+                    active_observation,
+                    scada_cache_watermark,
+                    force_refresh=force_refresh,
+                )
             )
             replay_forecasts = (
                 persisted_replay_forecasts or generated_replay_forecasts
@@ -232,6 +261,8 @@ class DemoReplayService:
                 state,
                 active_observation,
                 forecast_scada_overlay,
+                scada_cache_watermark=scada_cache_watermark,
+                force_refresh=force_refresh,
             )
             # A released cohort already captures the cutoff-safe weather inputs
             # used at issuance. UI weather refreshes must not replace or
@@ -297,6 +328,37 @@ class DemoReplayService:
             "model_status": model_status,
             "scada_status": scada_status,
         }
+
+    def _refresh_scada_caches(
+        self,
+        session,
+        *,
+        force_refresh: bool,
+    ) -> tuple[int, int | None, datetime | None, datetime | None]:
+        """Invalidate replay-derived values when their immutable input changes.
+
+        Snapshot imports append new rows (and may advance availability), so this
+        compact watermark is checked before serving any cached inference.  It is
+        deliberately read from SQLite on every request: that small query is the
+        freshness boundary for operator-facing replay data.
+        """
+        row = session.execute(
+            select(
+                func.count(ScadaGridSnapshot.id),
+                func.max(ScadaGridSnapshot.id),
+                func.max(ScadaGridSnapshot.created_at),
+                func.max(ScadaGridSnapshot.available_at),
+            )
+        ).one()
+        watermark = (int(row[0] or 0), row[1], row[2], row[3])
+        if force_refresh or watermark != self._scada_cache_watermark:
+            self._forecast_cache.clear()
+            self._frozen_replay_forecast_cache.clear()
+            self._prior_hour_forecast_cache.clear()
+            self._scada_overlay_cache.clear()
+            self._weather_forecast_cache.clear()
+            self._scada_cache_watermark = watermark
+        return watermark
 
     def _operating_risk_payload(
         self,
@@ -554,10 +616,23 @@ class DemoReplayService:
     def _frozen_replay_forecasts(
         self,
         observation: _WeatherGridObservation,
+        scada_cache_watermark: tuple[
+            int,
+            int | None,
+            datetime | None,
+            datetime | None,
+        ],
+        *,
+        force_refresh: bool = False,
     ) -> list[ScadaReplayForecastResult]:
         if not isinstance(observation, _ScadaReplayObservation):
             return []
         source_cursor = _local_naive(observation.source_timestamp)
+        cache_key = (source_cursor, scada_cache_watermark)
+        if not force_refresh:
+            cached = self._frozen_replay_forecast_cache.get(cache_key)
+            if cached is not None:
+                return cached
         try:
             features = AsOfForecastFeatureService(
                 session_factory=self.session_factory
@@ -582,7 +657,7 @@ class DemoReplayService:
         ):
             return []
         generated_at = datetime.now(timezone.utc)
-        return [
+        result = [
             ScadaReplayForecastResult(
                 source_cursor_at=source_cursor,
                 feature_timestamp=features.inference_rows[item.horizon_hours].feature_timestamp,
@@ -667,6 +742,10 @@ class DemoReplayService:
             )
             for item in forecasts
         ]
+        # The key contains both the replay cursor and the SCADA input
+        # watermark, so this never crosses a cursor change or new data.
+        self._frozen_replay_forecast_cache = {cache_key: result}
+        return result
 
     def _rolling_prior_hour_forecasts(
         self,
@@ -1069,11 +1148,23 @@ class DemoReplayService:
         state.last_wallclock_at = None
         state.clock_aligned = False
 
-    @staticmethod
     def _scada_overlay(
+        self,
         session,
         state: DemoReplayState,
+        *,
+        scada_cache_watermark: object | None = None,
+        force_refresh: bool = False,
     ) -> dict[datetime, _ScadaReplayObservation]:
+        cache_key = (
+            scada_cache_watermark,
+            state.replay_start,
+            state.replay_end,
+        )
+        if not force_refresh:
+            cached = self._scada_overlay_cache.get(cache_key)
+            if cached is not None:
+                return cached
         snapshots = list(
             session.scalars(
                 select(ScadaGridSnapshot).order_by(ScadaGridSnapshot.timestamp)
@@ -1199,6 +1290,7 @@ class DemoReplayService:
                 formula_version=snapshot.formula_version,
                 resampling_method=snapshot.resampling_method,
             )
+        self._scada_overlay_cache = {cache_key: overlay}
         return overlay
 
     @staticmethod
@@ -1249,7 +1341,19 @@ class DemoReplayService:
         state: DemoReplayState,
         observation: _WeatherGridObservation,
         scada_overlay: dict[datetime, _ScadaReplayObservation],
+        *,
+        scada_cache_watermark: object | None = None,
+        force_refresh: bool = False,
     ) -> list[dict[str, object]]:
+        cache_key = (
+            state.cursor_at,
+            getattr(observation, "source_timestamp", observation.timestamp),
+            scada_cache_watermark,
+        )
+        if not force_refresh:
+            cached = self._weather_forecast_cache.get(cache_key)
+            if cached is not None:
+                return cached
         if isinstance(observation, _ScadaReplayObservation):
             try:
                 archived = self.replay_weather_provider.get_forecast_sources(
@@ -1270,6 +1374,7 @@ class DemoReplayService:
                     assumed_available_at=archived.assumed_available_at,
                 )
                 if mapped:
+                    self._weather_forecast_cache = {cache_key: mapped}
                     return mapped
             except Exception as exc:  # pragma: no cover - network resilience
                 logger.warning(
@@ -1296,6 +1401,7 @@ class DemoReplayService:
                     live_reference=self.clock(),
                 )
                 if mapped:
+                    self._weather_forecast_cache = {cache_key: mapped}
                     return mapped
             except Exception as exc:  # pragma: no cover - network resilience
                 logger.warning(
@@ -1363,7 +1469,9 @@ class DemoReplayService:
                     ),
                 }
             )
-        return WeatherService.reconcile_forecast_sources([payloads])
+        result = WeatherService.reconcile_forecast_sources([payloads])
+        self._weather_forecast_cache = {cache_key: result}
+        return result
 
     def _dashboard_bundle(
         self,

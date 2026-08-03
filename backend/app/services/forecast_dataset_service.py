@@ -119,18 +119,31 @@ class ForecastDatasetService:
         horizons_hours: tuple[int, ...] = FORECAST_HORIZONS_HOURS,
         as_of: datetime | None = None,
     ) -> dict[int, ForecastTrainingRow]:
-        snapshots, weather_by_hour, forecasts_by_hour = (
-            self._load_inference_collections()
-        )
-
         if as_of is not None:
             available_at = _local_naive(as_of)
-        elif snapshots:
-            # Offline training/replay must follow the data clock, not the wall
-            # clock. Live callers can provide an explicit as_of cutoff.
-            available_at = max(_snapshot_issue_time(snapshot) for snapshot in snapshots)
+            # The inference feature builder needs a bounded lookback only (the
+            # same one used by the multi-cutoff path below). Loading the full
+            # archive here made every new replay cursor hydrate historical rows
+            # outside the immutable cutoff's feature window.
+            snapshots, weather_by_hour, forecasts_by_hour = (
+                self._load_inference_collections(
+                    earliest_cutoff=available_at,
+                    latest_cutoff=available_at,
+                    horizons_hours=horizons_hours,
+                )
+            )
         else:
-            available_at = _local_naive(datetime.now(timezone.utc))
+            snapshots, weather_by_hour, forecasts_by_hour = (
+                self._load_inference_collections()
+            )
+            if snapshots:
+                # Offline training/replay must follow the data clock, not the wall
+                # clock. Live callers can provide an explicit as_of cutoff.
+                available_at = max(
+                    _snapshot_issue_time(snapshot) for snapshot in snapshots
+                )
+            else:
+                available_at = _local_naive(datetime.now(timezone.utc))
         return self._inference_rows_from_collections(
             snapshots=snapshots,
             weather_by_hour=weather_by_hour,
