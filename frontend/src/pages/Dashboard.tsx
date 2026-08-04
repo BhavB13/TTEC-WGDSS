@@ -1203,7 +1203,11 @@ function OperationsTab({
           title="Station Dispatch"
           className="h-full min-h-0 w-full min-w-0"
         >
-          <div className="grid min-h-0 grid-cols-1 content-start gap-1.5 overflow-auto pr-0.5 2xl:h-full 2xl:grid-cols-2 2xl:auto-rows-fr">
+          {/* h-full must apply at every width. Without it the scroll container
+              is sized by its content instead of its parent, so at the 1366px
+              control-room width the list overflows the workspace and the last
+              stations are clipped rather than scrolled. */}
+          <div className="grid h-full min-h-0 grid-cols-1 content-start gap-1.5 overflow-auto pr-0.5 2xl:grid-cols-2 2xl:auto-rows-fr">
             {stationDispatch.length > 0 ? (
               stationDispatch.map((station) => {
                 const utilization =
