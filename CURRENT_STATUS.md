@@ -2,6 +2,20 @@
 
 Last updated: 2026-08-03
 
+## Release State
+
+Tag `v1.0-handover-rc1`, branch `main`. Code-freeze commit `bf488dc`; resolve
+the tagged commit with `git rev-list -n 1 v1.0-handover-rc1`.
+
+This is a **release candidate for technical handover of an unfinished
+program**. It is not an operational release.
+
+Validation evidence for this tag:
+[docs/ReleaseRecord-v1.0-handover-rc1.md](docs/ReleaseRecord-v1.0-handover-rc1.md).
+
+What is not built, and who must build it:
+[docs/NotImplementedRegister.md](docs/NotImplementedRegister.md).
+
 ## Frozen Forecast Artifact
 
 The corrected October-May dataset was retrained on 2026-08-03. Schema v3 now
@@ -281,7 +295,20 @@ defect investigation. They must not replace the reviewed artifact metrics.
   leakage-safe and must not be compared with later results. The test counts
   below are the post-review figures. The review record is
   [docs/CodeReviewFindingsAndFixes.md](docs/CodeReviewFindingsAndFixes.md).
-- Backend suite: 246 tests pass, including ingestion, resampling, leakage,
+- Release candidate `v1.0-handover-rc1` validation on 2026-08-03: 247 backend
+  tests pass, 13 frontend tests pass, the production build passes, a clean
+  database upgrades through 22 migrations to head `4e1f2a3b5c84` and reports no
+  drift, the frozen artifact hash matches its pin, and a live Uvicorn
+  `/api/v1/dashboard/snapshot` returns HTTP 200 with all six direct horizons
+  and correct advisory labels. Two defects were found and fixed during that
+  validation: the dashboard snapshot returned HTTP 500 for the first 48 hours of
+  the replay window because a mixed SCADA/synthetic training history starved the
+  full-day forecast, and the Station Dispatch list was clipped at the 1366x768
+  control-room width. Both are recorded in
+  [docs/ReleaseRecord-v1.0-handover-rc1.md](docs/ReleaseRecord-v1.0-handover-rc1.md)
+  section 5.
+- Backend suite: 246 tests pass at the previous record, 247 at
+  `v1.0-handover-rc1`, including ingestion, resampling, leakage,
   forecasting, replay, dashboard, continuous operating risk, exact 20/50/80%
   probabilities, chronological Brier-score backtesting, current-TRA anchoring,
   20/60-minute lead-time behavior, unavailable telemetry, block limits, and the

@@ -6,8 +6,22 @@ This directory contains the canonical technical handover package for the
 T&TEC Weather-Based Generation Decision Support System (WGDSS).
 
 The source code is the primary source of truth. These documents describe the
-repository state on the `experiment/live-scada-snapshot` branch on
-2026-07-27.
+repository state at tag `v1.0-handover-rc1` on branch `main`,
+recorded on 2026-08-03. The code-freeze commit is `bf488dc`.
+
+## This Is An Unfinished Program
+
+WGDSS is handed over as an **integration-ready prototype**, not as a finished
+product. Live SCADA integration, AspenTech OSI historian integration,
+authentication, TLS, secrets management, production hosting, monitoring, and
+backup are **NOT IMPLEMENTED**.
+
+Read [NotImplementedRegister.md](NotImplementedRegister.md) first. It is the
+single authoritative list of what does not exist, what must be built, and which
+role owns each item.
+
+Read [ReleaseRecord-v1.0-handover-rc1.md](ReleaseRecord-v1.0-handover-rc1.md)
+for the validation evidence behind this release and its known limitations.
 
 These documents use Simplified Technical English principles. They do not claim
 formal ASD-STE100 certification.
@@ -26,6 +40,7 @@ Use these terms consistently:
 
 ## Recommended Reading Order
 
+0. [NotImplementedRegister.md](NotImplementedRegister.md) — read this first
 1. [SystemOverview.md](SystemOverview.md)
 2. [SystemArchitecture.md](SystemArchitecture.md)
 3. [TechnicalComponentInventory.md](TechnicalComponentInventory.md)
@@ -46,11 +61,14 @@ Use these terms consistently:
 18. [RequirementsTraceabilityMatrix.md](RequirementsTraceabilityMatrix.md)
 19. [HandoverChecklist.md](HandoverChecklist.md)
 20. [MODEL_ARTIFACT_STATUS.md](MODEL_ARTIFACT_STATUS.md)
+21. [ReleaseRecord-v1.0-handover-rc1.md](ReleaseRecord-v1.0-handover-rc1.md)
 
 ## Canonical Document Set
 
 | Document | Purpose |
 | --- | --- |
+| [NotImplementedRegister.md](NotImplementedRegister.md) | **Authoritative list of every function that is NOT IMPLEMENTED, with an owner slot for each** |
+| [ReleaseRecord-v1.0-handover-rc1.md](ReleaseRecord-v1.0-handover-rc1.md) | Validation evidence, warnings, and limitations for the tagged release |
 | [SystemOverview.md](SystemOverview.md) | Scope, users, data modes, and operational boundary |
 | [SystemArchitecture.md](SystemArchitecture.md) | Runtime layers, components, and Mermaid diagrams |
 | [TechnicalComponentInventory.md](TechnicalComponentInventory.md) | Component locations, contracts, dependencies, tests, and status |
@@ -139,6 +157,27 @@ On 2026-07-29, after the source-code review recorded in
   `backend/.env.example`, so the 2026-07-27 settings count is superseded.
 - `frontend/src/context/DashboardTimeContext.tsx` was removed.
 
+On 2026-08-03, for tag `v1.0-handover-rc1` at commit `bf488dc`:
+
+- 247 backend tests passed, 0 failed, 0 skipped.
+- The backend reported 1,812 joblib and NumPy deprecation warnings.
+- Alembic applied 22 migrations to a clean database and reported no new upgrade
+  operations. Head is `4e1f2a3b5c84`.
+- 13 frontend tests passed in 5 files.
+- The TypeScript and Vite build passed.
+- The frozen model artifact SHA-256 matched its configured pin.
+- FastAPI started, `/api/v1/health` returned HTTP 200, and
+  `/api/v1/dashboard/snapshot` returned HTTP 200 with all six direct horizons
+  and the correct advisory and provenance labels.
+- All seven workspaces were checked at 1366 x 768 with no document scroll and
+  no browser console errors.
+- Two defects found during this validation were fixed and are recorded in
+  [ReleaseRecord-v1.0-handover-rc1.md](ReleaseRecord-v1.0-handover-rc1.md)
+  section 5.
+
+Full evidence, warnings, and limitations:
+[ReleaseRecord-v1.0-handover-rc1.md](ReleaseRecord-v1.0-handover-rc1.md).
+
 See [DocumentationAuditReport.md](DocumentationAuditReport.md) for limits and
 warnings.
 
@@ -167,16 +206,22 @@ Do not replace these items with inferred values.
 
 Use these files to close the transfer:
 
-1. [KnownRisksAndOpenDecisions.md](KnownRisksAndOpenDecisions.md)
-2. [RequirementsTraceabilityMatrix.md](RequirementsTraceabilityMatrix.md)
-3. [HandoverChecklist.md](HandoverChecklist.md)
-4. [DocumentationAuditReport.md](DocumentationAuditReport.md)
-5. [CodeReviewFindingsAndFixes.md](CodeReviewFindingsAndFixes.md)
+1. [NotImplementedRegister.md](NotImplementedRegister.md)
+2. [ReleaseRecord-v1.0-handover-rc1.md](ReleaseRecord-v1.0-handover-rc1.md)
+3. [KnownRisksAndOpenDecisions.md](KnownRisksAndOpenDecisions.md)
+4. [RequirementsTraceabilityMatrix.md](RequirementsTraceabilityMatrix.md)
+5. [HandoverChecklist.md](HandoverChecklist.md)
+6. [DocumentationAuditReport.md](DocumentationAuditReport.md)
+7. [CodeReviewFindingsAndFixes.md](CodeReviewFindingsAndFixes.md)
 
-The current worktree contains uncommitted application work.
+At tag `v1.0-handover-rc1` the worktree is clean. There are no modified,
+staged, or untracked files, and no tracked credential.
 
-A transient SQLite journal appeared during the initial audit and was absent
-after validation closed the database.
+Local runtime artifacts remain on the development machine and are Git-ignored:
+SQLite databases, logs, experiment session directories, the frontend build
+output, and the frozen model artifact. Exclude all of them from a handover
+archive, except the model artifact, which must be transferred separately
+through an approved path and re-hashed on arrival.
 
 The repository owner must inspect and classify these items before creating a
 handover tag or package.

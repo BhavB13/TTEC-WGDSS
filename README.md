@@ -8,6 +8,33 @@ WGDSS does not control generation equipment. It does not send commands,
 setpoints, or acknowledgements to Supervisory Control and Data Acquisition
 (SCADA) systems.
 
+## Handover Status — This Program Is Not Finished
+
+This repository is handed over at tag `v1.0-handover-rc1` as an
+**integration-ready prototype**, not as a completed product.
+
+These are **NOT IMPLEMENTED**:
+
+- Live SCADA integration.
+- AspenTech OSI or AVEVA PI historian integration.
+- Authentication and authorization.
+- TLS, reverse proxy, and secrets management.
+- Production PostgreSQL deployment, backup, and restore.
+- Central logging, monitoring, and alerting.
+- Unit-level status, outage, derate, and maintenance inputs.
+- Formal model approval, registry, and drift monitoring.
+
+Read [docs/NotImplementedRegister.md](docs/NotImplementedRegister.md) before
+anything else. It lists every missing function, what must be built, and which
+role owns it.
+
+Read
+[docs/ReleaseRecord-v1.0-handover-rc1.md](docs/ReleaseRecord-v1.0-handover-rc1.md)
+for the validation evidence and the known limitations of this release.
+
+Every reserve, threshold, capacity, unit, and quality value in this repository
+is a project placeholder. None of them is a T&TEC engineering value.
+
 ## Current Status
 
 The repository implements these functions:

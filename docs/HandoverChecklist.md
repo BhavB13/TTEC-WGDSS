@@ -8,18 +8,31 @@ Record evidence for each completed item.
 
 Do not mark an unknown value as complete.
 
+**This is a handover of an unfinished program.** Live SCADA integration, OSI
+historian integration, security, and production operations are NOT IMPLEMENTED.
+Read [NotImplementedRegister.md](NotImplementedRegister.md) before starting this
+checklist. Every item in that register needs a named owner before this checklist
+can be closed.
+
 ## 2. Handover Record
 
 | Item | Value |
 | --- | --- |
-| Repository | `<REPOSITORY_URL>` |
-| Branch | `<HANDOVER_BRANCH>` |
-| Commit | `<HANDOVER_COMMIT>` |
-| Tag | `<HANDOVER_TAG>` |
+| Repository | `https://github.com/BhavB13/TTEC-WGDSS.git` |
+| Branch | `main` |
+| Tag | `v1.0-handover-rc1` |
+| Commit | Resolve with `git rev-list -n 1 v1.0-handover-rc1`; the SHA is also in the annotated tag message |
+| Code-freeze commit | `bf488dc3d87b7f27e4bd7e2248f02f96ea34e349` (last application-code change) |
 | Delivery date | `<DELIVERY_DATE>` |
 | Delivering authority | `<DELIVERING_AUTHORITY>` |
 | Receiving authority | `<RECEIVING_AUTHORITY>` |
 | Known-risk acceptance | `<RISK_ACCEPTANCE_REFERENCE>` |
+| Release evidence | [ReleaseRecord-v1.0-handover-rc1.md](ReleaseRecord-v1.0-handover-rc1.md) |
+| Not-implemented register | [NotImplementedRegister.md](NotImplementedRegister.md) |
+| Release state | `RELEASE CANDIDATE FOR TECHNICAL HANDOVER` — not operationally approved |
+| Model artifact SHA-256 | `52c5c7363837a9d4d6c030c71319650a3480c448f9e29bf2c062e5873507bacf` |
+| Alembic head | `4e1f2a3b5c84` |
+| Rollback target | `pre-scada-baseline` |
 
 ## 3. Repository Access
 

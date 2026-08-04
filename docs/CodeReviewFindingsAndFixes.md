@@ -33,15 +33,18 @@ records defects and their disposition.
 
 | Disposition | Count |
 | --- | --- |
-| Fixed and verified | 32 |
-| Referred to the risk register | 3 |
+| Fixed and verified | 34 |
+| Referred to the risk register | 4 |
 | Severity corrected after direct verification | 1 |
 
 Nineteen findings came from reading the source, `CR-001` through `CR-022`.
 Eleven came from a later review of the running application, `CR-023` through
 `CR-033`, and are recorded in section 9. Two, `CR-034` and `CR-035`, were
 reported by the repository owner from the running dashboard and are recorded in
-section 10.
+section 10. Two more, `CR-038` and `CR-039`, were found while validating the
+`v1.0-handover-rc1` release candidate and are recorded in section 12, together
+with one unbounded-query defect that was deliberately referred rather than
+fixed inside the release freeze.
 
 Three findings were deliberately not code-fixed. They require a design decision
 rather than a patch and are recorded as `KR-009`, `ML-020`, and `SD-031`.
@@ -844,3 +847,109 @@ At this review checkpoint, no frozen artifact was exported, no PostgreSQL run
 was executed, and the `ML-021` baseline question was not decided. The later
 artifact follow-up is recorded in [MODEL_ARTIFACT_STATUS.md](MODEL_ARTIFACT_STATUS.md).
 The PostgreSQL integration run remains outstanding.
+
+## 12. Release-Candidate Validation Findings
+
+These two defects were found on 2026-08-03 while validating the
+`v1.0-handover-rc1` candidate. Both were fixed in that candidate. Full context
+is in [ReleaseRecord-v1.0-handover-rc1.md](ReleaseRecord-v1.0-handover-rc1.md)
+section 5.
+
+### 12.1 CR-038 Mixed Source Regime Broke the Replay Window Opening
+
+Severity: high. Reproducible on the validation date.
+
+File:
+
+```text
+backend/app/services/demo_replay_service.py
+```
+
+`GET /api/v1/dashboard/snapshot` returned HTTP 500 with
+`ValueError: At least 48 chronological observations are required`.
+
+`_full_day_forecast` chose between three training histories. When the SCADA
+regime was active but fewer than `MIN_REQUIRED_HISTORY_ROWS` finalized SCADA
+hours existed, it took a middle branch that read demo observations from
+`replay_start` and overlaid SCADA where present. Two problems followed.
+
+First, that window is bounded below by `replay_start`, so inside the first 48
+hours of the replay window it collected too few rows and the forecast service
+raised an unhandled error.
+
+Second, the branch silently mixed SCADA rows with synthetic fallback values.
+That contradicts the documented source-regime rule and contradicts the intent
+already asserted by
+`test_full_day_forecast_never_mixes_scada_and_simulation_training`, which named
+the invariant but did not cover this branch.
+
+Reachability is not theoretical. `_mapped_wallclock_cursor` maps the wall-clock
+day-of-month onto the replay month, so on any day-of-month 3 or 4 the
+clock-aligned cursor lands inside that span. `Reset` lands there too. The
+validation run on 2026-08-03 hit it on the first request.
+
+Fix: a day counts as SCADA-backed for training only when at least
+`MIN_REQUIRED_HISTORY_ROWS` finalized SCADA hours exist. Otherwise it is a day
+outside complete SCADA coverage and trains on the synthetic archive under the
+`simulation` label, which is the documented behaviour. The mixed branch was
+removed, and `source_signature` and `allow_ml_fit` now follow the training
+regime rather than the display regime. Display overlay behaviour is unchanged.
+
+Regression test:
+
+```text
+backend/tests/test_demo_replay_service.py
+  test_full_day_forecast_opens_replay_window_without_mixed_history
+```
+
+Referred for owner decision: during the degraded opening window the chart's
+revealed day rows still come from the SCADA overlay while the full-day profile
+trains on the synthetic archive. The profile is labelled `simulation`, so the
+mismatch is disclosed rather than hidden, but the receiving team should decide
+whether the opening window should instead suppress the full-day profile.
+
+### 12.2 CR-039 Station Dispatch Clipped at the Control-Room Width
+
+Severity: medium. Introduced by commit `6ac4929` in the same candidate and
+caught by the 1366 x 768 browser check.
+
+File:
+
+```text
+frontend/src/pages/Dashboard.tsx
+```
+
+The density pass moved `h-full` on the Station Dispatch list behind the `2xl:`
+breakpoint. Below 1536 px the scroll container was sized by its content instead
+of its parent, so at the 1366 x 768 control-room target the list grew past the
+workspace and the last stations were clipped by the workspace
+`overflow-hidden` instead of scrolling.
+
+Measured at 1366 x 768 — before: workspace overflow 203 px, list `clientHeight`
+418 px against a 224 px parent. After: workspace overflow 20 px, list
+`clientHeight` 218 px with `scrollHeight` 412 px and a working internal
+scrollbar.
+
+Fix: `h-full` applies at every width. Only the two-column layout and
+`auto-rows-fr` remain behind `2xl:`.
+
+### 12.3 Not Fixed — Referred To The Register
+
+`_scada_overlay` executes `select(Weather)` with no time bound and materialises
+every row into the ORM identity map. On the 314 MB local development database,
+under concurrent memory pressure, this raised a `MemoryError` and terminated
+the backend process during validation. It is a scalability defect, not a
+correctness defect, and it was deliberately left unfixed inside the release
+freeze. It must be bounded before any production data volume.
+
+### 12.4 Verification
+
+```powershell
+venv\Scripts\python.exe -m pytest -q
+```
+
+Result: 247 tests pass. The suite was 246 before this work; one regression test
+was added in `test_demo_replay_service.py`.
+
+Frontend: 13 tests pass in 5 files, and the TypeScript and Vite production
+build passes.
