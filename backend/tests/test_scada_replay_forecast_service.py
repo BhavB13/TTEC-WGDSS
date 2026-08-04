@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 from sqlalchemy import create_engine, select
@@ -91,9 +91,8 @@ def test_replay_refresh_persists_complete_frozen_issue_and_audit_metadata(
         FakeFrozenService,
     )
 
-    refreshed = ScadaReplayForecastService(
-        session_factory=session_factory
-    ).refresh(
+    service = ScadaReplayForecastService(session_factory=session_factory)
+    refreshed = service.refresh(
         source_cursor,
         source_provider="BATCH_EXPORT",
         data_mode="BATCH_SCADA_EXPORT",
@@ -139,6 +138,12 @@ def test_replay_refresh_persists_complete_frozen_issue_and_audit_metadata(
     assert '"data_mode": "BATCH_SCADA_EXPORT"' in rows[0].candidate_metrics
     assert '"feature_fingerprint": "feature-fingerprint"' in rows[0].candidate_metrics
     assert '"source_available_at": "2026-06-15T09:47:00"' in rows[0].candidate_metrics
+
+    utc_cursor = source_cursor.replace(tzinfo=timezone(timedelta(hours=-4))).astimezone(
+        timezone.utc
+    )
+    stored = service.forecasts_for_source_cursor(utc_cursor)
+    assert [row.horizon_hours for row in stored] == [1, 2, 3, 4, 5, 6]
 
 
 def test_replay_refresh_fails_closed_without_frozen_artifact(

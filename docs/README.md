@@ -5,9 +5,10 @@
 This directory contains the canonical technical handover package for the
 T&TEC Weather-Based Generation Decision Support System (WGDSS).
 
-The source code is the primary source of truth. These documents describe the
-repository state at tag `v1.0-handover-rc1` on branch `main`,
-recorded on 2026-08-03. The code-freeze commit is `bf488dc`.
+The source code is the primary source of truth. Tag `v1.0-handover-rc1`
+records the 2026-08-03 baseline at code-freeze commit `bf488dc`. The current
+handoff candidate includes the 2026-08-04 final audit changes documented in
+`FinalAuditAndHandoffReport.md`. Create a new reviewed tag before transfer.
 
 ## This Is An Unfinished Program
 
@@ -62,6 +63,8 @@ Use these terms consistently:
 19. [HandoverChecklist.md](HandoverChecklist.md)
 20. [MODEL_ARTIFACT_STATUS.md](MODEL_ARTIFACT_STATUS.md)
 21. [ReleaseRecord-v1.0-handover-rc1.md](ReleaseRecord-v1.0-handover-rc1.md)
+22. [FinalAuditAndHandoffReport.md](FinalAuditAndHandoffReport.md)
+22. [FinalAuditAndHandoffReport.md](FinalAuditAndHandoffReport.md)
 
 ## Canonical Document Set
 
@@ -96,6 +99,8 @@ Use these terms consistently:
 | [DocumentationAuditReport.md](DocumentationAuditReport.md) | Documentation inventory and findings |
 | [CodeReviewFindingsAndFixes.md](CodeReviewFindingsAndFixes.md) | Source-review defects, applied fixes, and verification |
 | [MODEL_ARTIFACT_STATUS.md](MODEL_ARTIFACT_STATUS.md) | Reviewed frozen artifact manifest, hash, technical state, evidence, and approval limits |
+| [FinalAuditAndHandoffReport.md](FinalAuditAndHandoffReport.md) | Final cleanup scope, validation evidence, security findings, limitations, and required confirmations |
+| [FinalAuditAndHandoffReport.md](FinalAuditAndHandoffReport.md) | Final cleanup scope, reproducibility checks, defects, validation results, and remaining handoff gates |
 
 ## Existing Reference Material
 
@@ -177,6 +182,22 @@ On 2026-08-03, for tag `v1.0-handover-rc1` at commit `bf488dc`:
 Full evidence, warnings, and limitations:
 [ReleaseRecord-v1.0-handover-rc1.md](ReleaseRecord-v1.0-handover-rc1.md).
 
+On 2026-08-04, for the untagged final-audit candidate after `cd2ef88`:
+
+- A clean Python 3.12 environment installed all pinned dependencies.
+- 247 backend tests passed.
+- Ruff and pip-audit passed.
+- All 22 migrations applied to a blank SQLite database and Alembic reported
+  no schema drift.
+- npm installed from the lockfile and reported zero known vulnerabilities.
+- Strict TypeScript checks, 13 frontend tests, and the production build passed.
+- The frozen model integrity audit and configured SHA-256 check passed.
+- Clean backend and frontend processes returned HTTP 200 during smoke tests.
+
+See [FinalAuditAndHandoffReport.md](FinalAuditAndHandoffReport.md) for the
+cleanup decisions, measured latency, security gaps, and external approval
+requirements. Create a reviewed commit and tag before transfer.
+
 See [DocumentationAuditReport.md](DocumentationAuditReport.md) for limits and
 warnings.
 
@@ -212,9 +233,12 @@ Use these files to close the transfer:
 5. [HandoverChecklist.md](HandoverChecklist.md)
 6. [DocumentationAuditReport.md](DocumentationAuditReport.md)
 7. [CodeReviewFindingsAndFixes.md](CodeReviewFindingsAndFixes.md)
+8. [FinalAuditAndHandoffReport.md](FinalAuditAndHandoffReport.md)
 
-At tag `v1.0-handover-rc1` the worktree is clean. There are no modified,
-staged, or untracked files, and no tracked credential.
+Tag `v1.0-handover-rc1` remains the previous release-candidate baseline. The
+2026-08-04 cleanup and verification evidence is recorded in
+[FinalAuditAndHandoffReport.md](FinalAuditAndHandoffReport.md). Create a new
+tag only after review and commit of that candidate state.
 
 Local runtime artifacts remain on the development machine and are Git-ignored:
 SQLite databases, logs, experiment session directories, the frontend build

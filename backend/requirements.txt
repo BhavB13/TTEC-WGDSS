@@ -1,16 +1,17 @@
-fastapi>=0.115
-uvicorn[standard]>=0.30
-sqlalchemy>=2.0
-pydantic>=2.7
-pydantic-settings>=2.3
-python-dotenv>=1.0
-requests>=2.32
-alembic>=1.13
-psycopg2-binary>=2.9
-tzdata>=2025.2
-numpy>=2.0
-pandas>=2.2
-scikit-learn>=1.5
-joblib>=1.4
-openpyxl>=3.1
-python-multipart>=0.0.9
+# Direct runtime dependencies tested with Python 3.12 during the 2026-08-04
+# handoff audit. Review and validate every version change before release.
+fastapi==0.141.1
+uvicorn[standard]==0.52.1
+sqlalchemy==2.0.51
+pydantic==2.13.4
+pydantic-settings==2.14.2
+python-dotenv==1.2.2
+requests==2.34.2
+alembic==1.18.5
+psycopg2-binary==2.9.12
+tzdata==2026.3
+numpy==2.5.1
+scikit-learn==1.9.0
+joblib==1.5.3
+openpyxl==3.1.5
+python-multipart==0.0.32

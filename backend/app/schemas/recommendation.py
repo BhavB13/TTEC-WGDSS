@@ -1,5 +1,3 @@
-from pydantic import BaseModel
-
 from app.schemas.probability import ProbabilityResponse
 
 

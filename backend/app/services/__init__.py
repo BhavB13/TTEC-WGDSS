@@ -7,6 +7,8 @@ from app.services.snapshot_persistence_service import SnapshotPersistenceService
 from app.services.weather_service import WeatherService
 
 __all__ = [
+    "CalibrationImportService",
+    "CalibrationService",
     "DashboardService",
     "GridService",
     "RecommendationEngine",

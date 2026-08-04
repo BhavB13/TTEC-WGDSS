@@ -13,6 +13,16 @@ env/
 !.env.example
 !**/.env.example
 
+# Credentials and private key material
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+credentials.json
+secrets.json
+
 # Python build artifacts
 build/
 dist/
@@ -42,10 +52,22 @@ Thumbs.db
 
 # Testing
 .pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.audit-cache*/
 .coverage
 htmlcov/
 tmp/
+*.tmp
+*.bak
+*.sqlite
+*.sqlite3
+*.db-wal
+*.db-shm
+*.db-journal
 backend/var/live_scada_sessions/
+backend/var/live_scada_uploads/
+backend/var/scada_batch/
 
 # Transient pytest temp dirs from delegated agent runs
 .codex-pytest-*/

@@ -3,7 +3,6 @@ from __future__ import annotations
 import logging
 import re
 import hashlib
-from collections import defaultdict
 from datetime import datetime, timedelta
 from io import BytesIO
 from pathlib import Path

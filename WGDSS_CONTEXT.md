@@ -7,7 +7,7 @@ T&TEC Weather-Based Generation Decision Support System (WGDSS) is a control-room
 ## Architecture at a glance
 
 - **Frontend:** React 18 + TypeScript + Vite, Tailwind, Leaflet, and Chart.js. `src/pages/Dashboard.tsx` composes Overview, Grid Operations, Weather, Demand Forecast, Risk, Guidance, Analytics, and Live SCADA Test workspaces. It calls the API; it never accesses the database. The wind-map visual separately calls Open-Meteo from the browser.
-- **Backend:** Python/FastAPI/Pydantic application with routers, services, provider abstractions, SQLAlchemy models, Alembic migrations, pandas/NumPy/scikit-learn forecasting, and joblib frozen-model artifacts. Canonical API prefix: `/api/v1`; compatibility aliases under `/api` remain for dashboard/storm routes.
+- **Backend:** Python/FastAPI/Pydantic application with routers, services, provider abstractions, SQLAlchemy models, Alembic migrations, NumPy/scikit-learn forecasting, and joblib frozen-model artifacts. Canonical API prefix: `/api/v1`; compatibility aliases under `/api` remain for dashboard/storm routes.
 - **Storage:** SQLite is the local default (`wgdss.db`; path depends on working directory). PostgreSQL configuration/support exists but has not been deployment-verified. Alembic owns schema changes. Frozen model artifacts live under `backend/var/models/` and are not tracked by Git.
 - **Inputs/integrations:** Open-Meteo primary weather; MET Norway and Open-Meteo NOAA GFS consensus/cross-check; optional WeatherAPI fallback; NASA GIBS map imagery; National Hurricane Center storm metadata. SCADA is implemented only as read-only CSV/ZIP import, batch files, and isolated Excel/CSV/ZIP experiments. `HistorianGridProvider` is deliberately configuration-disabled and transport-free: no AspenTech OSI/PI connection exists.
 - **Core flow:** file/raw interval data -> validation and duration-weighted hourly alignment -> leakage-safe as-of features -> frozen direct +1h...+6h demand inference/uncertainty -> probability that `TRA - actual demand` is below the reserve target -> hypothetical capacity plan -> dashboard evidence and advisory suggestion.
@@ -75,7 +75,8 @@ Read the smallest appropriate set; source code wins if documentation conflicts.
 | Tests, release, security, ownership, blockers | `docs/TestingAndValidation.md`, `docs/DeploymentAndRelease.md`, `docs/SecurityGuide.md`, `docs/MaintenanceAndOwnership.md`, `docs/KnownRisksAndOpenDecisions.md` |
 | Which docs are legacy/outdated/empty | `docs/DocumentationAuditReport.md` |
 
-`docs/Architecture.md` and `docs/DatabaseSchema.md` are empty legacy placeholders; `docs/BackendArchitecture.md` and `docs/FrontendArchitecture.md` are outdated/partial. Prefer the canonical files above.
+Superseded architecture, API-contract, component-map, and recommendation notes
+were removed during the final handoff audit. Use the canonical files above.
 
 ## High-risk areas and non-negotiable rules
 

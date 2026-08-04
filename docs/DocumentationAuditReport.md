@@ -35,6 +35,21 @@ No production code changed during this documentation phase.
 The tracked backend environment example changed because it omitted settings
 that the backend reads. The change adds placeholders and code defaults only.
 
+### 1.1 Final audit supplement
+
+The 2026-08-04 repository audit ran on `main` after commit `cd2ef88`. It
+rechecked the source, dependencies, configuration, migrations, tests, model
+evidence, runtime paths, and documentation. It removed only items confirmed as
+unused or superseded. It also fixed confirmed replay and query defects.
+
+The final-audit evidence is in
+[FinalAuditAndHandoffReport.md](FinalAuditAndHandoffReport.md). This supplement
+does not change the historical branch and test evidence above.
+
+The current backend has 106 `Settings` fields. `backend/.env.example` contains
+the same 106 keys with no missing or extra key. This supersedes the historical
+107-key count below.
+
 ## 2. Validation Baseline
 
 The Phase 2 validation reported:
@@ -239,9 +254,9 @@ The expanded guide now records:
 | --- | --- | --- |
 | `docs/SystemArchitecture.md` | Outdated | Replaced in this phase |
 | `docs/Architecture.md` | Empty | Removed at `v1.0-handover-rc1` |
-| `docs/BackendArchitecture.md` | Outdated and incomplete | Use canonical architecture and inventory |
-| `docs/FrontendArchitecture.md` | Partly outdated | Use `FrontendGuide.md` |
-| `docs/APIContract.md` | Detailed but can lag current experiment fields | Use `APIReference.md`; retain for traceability |
+| `docs/BackendArchitecture.md` | Removed during final audit | Superseded by `SystemArchitecture.md` and `TechnicalComponentInventory.md` |
+| `docs/FrontendArchitecture.md` | Removed during final audit | Superseded by `FrontendGuide.md` |
+| `docs/APIContract.md` | Removed during final audit | Superseded by source-verified `APIReference.md` |
 | `docs/ApiContracts.md` | Empty | Removed at `v1.0-handover-rc1` |
 | `docs/DatabaseDesign.md` | Outdated | Replaced in this phase |
 | `docs/DatabaseSchema.md` | Empty | Removed at `v1.0-handover-rc1` |
@@ -253,14 +268,14 @@ The expanded guide now records:
 | File | Audit status | Action |
 | --- | --- | --- |
 | `docs/ProgramFlowAndDecisionLogic.md` | Useful but long and partly historical | Retain as reference |
-| `docs/SystemComponentFileMap.md` | Useful, but can lag current SCADA Test | Superseded by component inventory |
+| `docs/SystemComponentFileMap.md` | Removed during final audit | Superseded by `TechnicalComponentInventory.md` |
 | `docs/WGDSSComprehensiveTopDownFlowchart.md` | Useful visual history; older thresholds | Retain with caution |
 | `docs/WGDSSComprehensiveTopDownFlowchart.svg` | Generated visual; older content | Retain with caution |
 | `docs/WGDSSComprehensiveTopDownFlowchart.png` | Generated visual; older content | Retain with caution |
 | `docs/WGDSSProgramFlowDiagram.md` | Useful summary; older scope | Retain with caution |
 | `docs/WGDSSProgramFlowDiagram.svg` | Generated visual | Retain with caution |
-| `docs/RecommendationEngine.md` | Strong detailed reference | Use canonical risk guide first |
-| `docs/RecommendationRules.md` | Earlier rule summary | Use canonical risk guide first |
+| `docs/RecommendationEngine.md` | Removed during final audit | Superseded by `RiskAndSuggestionLogic.md` |
+| `docs/RecommendationRules.md` | Removed during final audit | Superseded by `RiskAndSuggestionLogic.md` |
 
 ### 4.4 SCADA, Forecast, and Model Documents
 
@@ -320,13 +335,13 @@ exist. They are listed so the original finding stays readable.
 
 | Topic | Duplicate files | Canonical file now |
 | --- | --- | --- |
-| API | `APIContract.md`, `ApiContracts.md` `[removed]`, `frontend/docs/ApiContracts.md` `[removed]` | [APIReference.md](APIReference.md) |
-| Architecture | `Architecture.md` `[removed]`, `SystemArchitecture.md`, `BackendArchitecture.md`, `FrontendArchitecture.md` | [SystemArchitecture.md](SystemArchitecture.md) |
+| API | `APIContract.md` `[removed]`, `ApiContracts.md` `[removed]`, `frontend/docs/ApiContracts.md` `[removed]` | [APIReference.md](APIReference.md) |
+| Architecture | `Architecture.md` `[removed]`, `BackendArchitecture.md` `[removed]`, `FrontendArchitecture.md` `[removed]` | [SystemArchitecture.md](SystemArchitecture.md) |
 | Database | `DatabaseDesign.md`, `DatabaseSchema.md` `[removed]` | [DatabaseDesign.md](DatabaseDesign.md) |
 | Operations | `RUNBOOK.md`, `OperationsGuide.md` | [OperationsManual.md](OperationsManual.md) |
 | Launch and deployment | `LAUNCH_AND_DEPLOYMENT.md` | [DeploymentAndRelease.md](DeploymentAndRelease.md) |
 | Flow diagrams | `ProgramFlowAndDecisionLogic.md`, both WGDSS flowchart sets | [ProgramFlowAndDecisionLogic.md](ProgramFlowAndDecisionLogic.md) |
-| Component map | `SystemComponentFileMap.md` | [TechnicalComponentInventory.md](TechnicalComponentInventory.md) |
+| Component map | `SystemComponentFileMap.md` `[removed]` | [TechnicalComponentInventory.md](TechnicalComponentInventory.md) |
 | Product requirements | `PRD.md` `[removed]`, `DashboardSpec.md` `[removed]` | None. Both were empty placeholders. |
 
 The `docs/README.md` index identifies the canonical file for each topic.
@@ -670,10 +685,11 @@ The repository now has a canonical handover structure.
 
 The new documents match the inspected source code.
 
-Legacy documents remain for traceability.
+Required legacy records remain for traceability. The final audit removed six
+duplicate documents after references were redirected to the canonical files.
 
-The index and audit report prevent those files from acting as the primary
-contract.
+The index and audit report identify the canonical contract and record every
+removed duplicate.
 
 Unknown production values remain clearly marked.
 

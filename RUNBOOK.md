@@ -39,6 +39,8 @@ Backend:
 
 ```powershell
 cd backend
+venv\Scripts\python.exe -m ruff check app scripts tests
+venv\Scripts\python.exe -m pip_audit -r requirements.txt
 venv\Scripts\python.exe -m pytest -q
 venv\Scripts\python.exe -m alembic check
 ```
@@ -47,6 +49,8 @@ Frontend:
 
 ```powershell
 cd frontend
+npm audit --audit-level=high
+npm run typecheck
 npm test
 npm run build
 ```
@@ -260,7 +264,8 @@ future.
 
 ## Operational Notes
 
-- Backend dependencies already include `numpy`, `pandas`, `scikit-learn`, and `joblib`.
+- Backend dependencies include `numpy`, `scikit-learn`, `joblib`, and
+  `openpyxl`. Import paths use standard-library CSV/ZIP readers and `openpyxl`.
 - The historical SCADA math pipeline is validated for replay. The active grid
   provider remains `MockGridProvider`, so dashboard grid data is simulated and
   not valid for live dispatch.

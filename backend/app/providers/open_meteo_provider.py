@@ -315,7 +315,6 @@ class OpenMeteoProvider(WeatherProvider):
                 current.get("temperature_2m"),
             ),
             "weather_code": current.get("weather_code"),
-            "pressure_hpa": current.get("surface_pressure"),
             "provider_name": self.provider_name,
         }
 
@@ -363,7 +362,6 @@ class OpenMeteoProvider(WeatherProvider):
         humidities = hourly.get("relative_humidity_2m", [])
         precipitation = hourly.get("precipitation", [])
         rain = hourly.get("rain", [])
-        showers = hourly.get("showers", [])
         cloud_cover = hourly.get("cloud_cover", [])
         wind_speed = hourly.get("wind_speed_10m", [])
         weather_code = hourly.get("weather_code", [])

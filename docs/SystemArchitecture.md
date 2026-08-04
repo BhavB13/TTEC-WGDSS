@@ -7,7 +7,7 @@ This document describes the implemented WGDSS architecture.
 The source code is the primary source of truth.
 
 WGDSS uses React, TypeScript, Vite, Leaflet, Chart.js, FastAPI, Pydantic,
-SQLAlchemy, Alembic, pandas, NumPy, and scikit-learn.
+SQLAlchemy, Alembic, NumPy, and scikit-learn.
 
 The system uses a layered provider architecture.
 

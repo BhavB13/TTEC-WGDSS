@@ -14,7 +14,6 @@ import type {
 import type {
   LiveScadaExperimentStatus,
   LiveScadaTestSession,
-  SnapshotHourlyPoint,
 } from "../types/liveScadaExperiment";
 import ReplayLoadChart from "./ReplayLoadChart";
 

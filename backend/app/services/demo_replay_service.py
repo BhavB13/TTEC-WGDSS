@@ -1198,6 +1198,16 @@ class DemoReplayService:
             for snapshot in matching
             if snapshot.timestamp.year == source_year
         ]
+        weather_start = datetime(
+            source_year,
+            settings.DEMO_REPLAY_MONTH,
+            1,
+        )
+        weather_end = datetime(
+            source_year + (1 if settings.DEMO_REPLAY_MONTH == 12 else 0),
+            1 if settings.DEMO_REPLAY_MONTH == 12 else settings.DEMO_REPLAY_MONTH + 1,
+            1,
+        )
         demo_rows = {
             row.timestamp: row
             for row in session.scalars(
@@ -1209,7 +1219,12 @@ class DemoReplayService:
         }
         weather_by_hour: dict[datetime, Weather] = {}
         for weather in session.scalars(
-            select(Weather).order_by(Weather.timestamp, Weather.created_at)
+            select(Weather)
+            .where(
+                Weather.timestamp >= weather_start,
+                Weather.timestamp < weather_end,
+            )
+            .order_by(Weather.timestamp, Weather.created_at)
         ):
             timestamp = weather.timestamp.replace(
                 minute=0,

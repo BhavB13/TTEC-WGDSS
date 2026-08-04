@@ -23,6 +23,8 @@ Backend:
 
 - pytest.
 - pytest-asyncio.
+- Ruff essential error and undefined-name checks.
+- pip-audit dependency vulnerability checks.
 - FastAPI test utilities.
 - SQLite test databases.
 
@@ -31,6 +33,8 @@ Frontend:
 - Vitest.
 - jsdom.
 - Testing Library.
+- TypeScript strict unused-declaration checks.
+- npm dependency vulnerability checks.
 
 Continuous integration:
 
@@ -45,6 +49,8 @@ Continuous integration:
 From `backend`:
 
 ```powershell
+.\venv\Scripts\python.exe -m ruff check app scripts tests
+.\venv\Scripts\python.exe -m pip_audit -r requirements.txt
 .\venv\Scripts\python.exe -m pytest -q
 ```
 
@@ -70,6 +76,8 @@ From `frontend`:
 
 ```powershell
 npm ci
+npm audit --audit-level=high
+npm run typecheck
 npm test
 npm run build
 ```
@@ -434,7 +442,8 @@ Record:
 
 ## 17. Security Tests
 
-No automated security gate exists.
+CI now runs Python and npm dependency vulnerability gates and Ruff source
+checks. This is a partial security gate. It is not a complete security test.
 
 Required tests include:
 

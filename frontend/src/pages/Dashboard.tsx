@@ -499,7 +499,6 @@ function DashboardContent() {
                     probability={probability}
                     recommendation={recommendation}
                     forecastItems={activeForecastItems}
-                    calibration={calibration}
                     theme={theme}
                     timeContext={timeContext}
                     replay={
@@ -746,7 +745,6 @@ function HomeTab({
   probability,
   recommendation,
   forecastItems,
-  calibration,
   theme,
   timeContext,
   replay,
@@ -756,7 +754,6 @@ function HomeTab({
   probability: DashboardSnapshot["probability"];
   recommendation: DashboardSnapshot["recommendation"];
   forecastItems: ForecastData[];
-  calibration: CalibrationSnapshot | null;
   theme: ThemeMode;
   timeContext: DashboardSnapshot["time_context"];
   replay: ReplayDashboard | null;
@@ -1802,26 +1799,6 @@ function formatCapacityRisk(
     return "Unavailable";
   }
   return `${probability.capacity_risk_percent.toFixed(1)}%`;
-}
-
-function formatReserveBalance(
-  probability: DashboardSnapshot["probability"],
-): string {
-  if (probability.reserve_surplus_mw >= 0) {
-    return `+${probability.reserve_surplus_mw.toFixed(1)} MW`;
-  }
-  return `-${probability.reserve_deficit_mw.toFixed(1)} MW`;
-}
-
-function formatReserveInsufficiency(
-  probability: DashboardSnapshot["probability"],
-): string {
-  if (probability.reserve_insufficient_at) {
-    return formatShortDateTime(probability.reserve_insufficient_at);
-  }
-  const minutes = probability.reserve_insufficient_horizon_minutes;
-  if (minutes == null) return "Not in horizon";
-  return minutes < 60 ? `In ${minutes} min` : `In ${minutes / 60} hr`;
 }
 
 function formatEnumLabel(value: string): string {

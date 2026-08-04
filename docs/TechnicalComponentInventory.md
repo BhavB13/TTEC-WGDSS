@@ -321,8 +321,8 @@ response shape for the snapshot `time_context` section and is unrelated.
 | Purpose | Convert irregular intervals to civil-hour snapshots without row-number joins |
 | Repository location | `scada_alignment_service.py`, `scada_snapshot_service.py`, `scada_replay_validation_service.py` |
 | Language | Python |
-| Framework | pandas and SQLAlchemy |
-| Version source | pandas 2.2 or later |
+| Framework | Python standard-library readers and SQLAlchemy |
+| Version source | Python 3.12 runtime contract |
 | Inputs | Quality-accepted raw intervals |
 | Outputs | `scada_grid_snapshots` |
 | Dependencies | SCADA data contract |
@@ -407,7 +407,7 @@ response shape for the snapshot `time_context` section and is unrelated.
 | Purpose | Build leakage-safe direct-horizon training and inference features |
 | Repository location | `forecast_dataset_service.py`, `as_of_forecast_feature_service.py`, `forecast_calendar_service.py` |
 | Language | Python |
-| Framework | SQLAlchemy, pandas |
+| Framework | SQLAlchemy and Python standard-library readers |
 | Version source | Application dependencies |
 | Inputs | Hourly SCADA snapshots and issued or past-only weather |
 | Outputs | `forecast_training_rows` and immutable inference rows |

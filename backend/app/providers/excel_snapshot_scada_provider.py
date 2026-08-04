@@ -3,14 +3,13 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
-import json
 import math
 import statistics
-from collections import Counter, defaultdict
+from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Iterable
 from zoneinfo import ZoneInfo
 from zipfile import BadZipFile, ZipFile
 

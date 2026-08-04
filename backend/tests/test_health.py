@@ -1,5 +1,3 @@
-from datetime import datetime, timezone
-
 import pytest
 from sqlalchemy.exc import SQLAlchemyError
 

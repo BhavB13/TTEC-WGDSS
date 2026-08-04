@@ -22,7 +22,7 @@ control generation equipment.
 | Charts | Chart.js and react-chartjs-2 |
 | Backend | Python, FastAPI, Pydantic |
 | Database | SQLAlchemy, Alembic, SQLite locally, PostgreSQL-ready |
-| Data processing | pandas and NumPy |
+| Data processing | Python standard-library readers, openpyxl, and NumPy |
 | Machine learning | scikit-learn |
 | External HTTP | requests with asynchronous FastAPI orchestration |
 | Frontend testing | Vitest, Testing Library, jsdom |

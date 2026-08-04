@@ -19,6 +19,7 @@ from app.services.frozen_snapshot_model_service import (
     FrozenSnapshotModelService,
     frozen_artifact_validation_status,
 )
+from app.services.trinidad_time import local_naive
 
 
 TRINIDAD_TZ = ZoneInfo("America/Port_of_Spain")
@@ -257,7 +258,7 @@ class ScadaReplayForecastService:
                     select(ScadaReplayForecastResult)
                     .where(
                         ScadaReplayForecastResult.source_cursor_at
-                        == _local_naive(source_cursor_at)
+                        == local_naive(source_cursor_at)
                     )
                     .order_by(ScadaReplayForecastResult.horizon_hours)
                 )

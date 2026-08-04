@@ -3,7 +3,6 @@ from __future__ import annotations
 import statistics
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any
 
 from app.models.demand_forecast import ForecastTrainingRow
 from app.services.as_of_lookup import AsOfLookup

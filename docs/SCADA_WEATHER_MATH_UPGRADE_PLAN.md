@@ -54,7 +54,7 @@ The current `demand-forecast-v5.0` implementation and
   each horizon. The 30 MW project target is configurable and unconfirmed.
   Corrected System Spin remains separate SCADA context. Any older percentage-
   reserve formulas retained in historical phase notes below are superseded by
-  the Capacity Risk section and `docs/RecommendationEngine.md`.
+  the Capacity Risk section and `docs/RiskAndSuggestionLogic.md`.
 
 Current SCADA files are historical exports, not a live SCADA stream. The first implementation should support prototype modeling, replay, validation, and calibration. Production SCADA integration should later use automated CSV export, historian database access, PI/OSIsoft, OPC-UA, or a formal SCADA API.
 
@@ -453,7 +453,7 @@ Add later when implementing model training:
 ```text
 scikit-learn
 numpy
-pandas
+Python standard-library CSV processing and openpyxl
 joblib
 ```
 
@@ -812,7 +812,7 @@ Train and evaluate baselines plus one stronger demand forecast model.
 
 ### Steps
 
-1. Add `scikit-learn`, `numpy`, `pandas`, and `joblib`.
+1. Add `scikit-learn`, `numpy`, `openpyxl`, and `joblib`.
 2. Implement persistence baseline.
 3. Implement same-hour-yesterday baseline.
 4. Implement hourly-average baseline.

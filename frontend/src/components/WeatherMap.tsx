@@ -401,7 +401,6 @@ export default function WeatherMap({
     "loading" | "active" | "error"
   >("loading");
   const [stormTracking, setStormTracking] = useState<StormTrackingSnapshot | null>(null);
-  const [stormTrackingFailed, setStormTrackingFailed] = useState(false);
   const [liveTemperatureWeather, setLiveTemperatureWeather] =
     useState<WeatherData | null>(
       liveSamplingEnabled &&
@@ -496,17 +495,14 @@ export default function WeatherMap({
     let cancelled = false;
 
     const loadStormTracking = async () => {
-      setStormTrackingFailed(false);
       try {
         const payload = await getStormTracking({ forceRefresh: true });
         if (!cancelled) {
           setStormTracking(payload);
-          setStormTrackingFailed(payload.status === "unavailable");
         }
       } catch {
         if (!cancelled) {
           setStormTracking(null);
-          setStormTrackingFailed(true);
         }
       }
     };

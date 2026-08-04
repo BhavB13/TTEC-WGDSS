@@ -143,6 +143,10 @@ Local development reads backend values from `.env`.
 
 The optional WeatherAPI key is a secret.
 
+The current fitted demand model runs locally. It does not require a hosted AI
+service key. Do not add an OpenAI, Gemini, Anthropic, or generic AI key unless a
+reviewed backend adapter uses that exact setting.
+
 Production secrets must use `<APPROVED_SECRETS_MANAGER>`.
 
 Do not put a secret in:
@@ -159,6 +163,19 @@ Do not put a secret in:
 - A dataset manifest.
 
 Rotate a secret when exposure is suspected.
+
+### Developer key procedure
+
+1. Copy `backend/.env.example` to `backend/.env`.
+2. Put the developer-owned provider key only in `backend/.env`.
+3. Enable the related provider feature flag.
+4. Restart the backend.
+5. Verify the provider through `/api/v1/health`.
+6. Confirm that logs and error responses do not contain the key.
+
+For production, replace step 2 with injection from
+`<APPROVED_SECRETS_MANAGER>`. A frontend `VITE_*` variable is not secret because
+Vite includes it in client code.
 
 ## 9. Least Privilege
 

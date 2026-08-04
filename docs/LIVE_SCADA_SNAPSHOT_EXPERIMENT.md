@@ -49,7 +49,7 @@ work is isolated on branch `experiment/live-scada-snapshot`.
 ## Configuration
 
 ```env
-LIVE_SCADA_SNAPSHOT_PATH=C:\Users\Bhave\Downloads\20260723.zip
+LIVE_SCADA_SNAPSHOT_PATH=C:\path\to\scada-snapshot.zip
 LIVE_SCADA_SESSION_ROOT=var/live_scada_sessions
 LIVE_SCADA_UPLOAD_ROOT=var/live_scada_uploads
 LIVE_SCADA_UPLOAD_MAX_BYTES=52428800
@@ -62,7 +62,7 @@ Run a session through the `SCADA Test` tab, `POST
 
 ```powershell
 cd backend
-.\venv\Scripts\python.exe scripts\run_live_scada_snapshot.py C:\Users\Bhave\Downloads\20260723.zip
+.\venv\Scripts\python.exe scripts\run_live_scada_snapshot.py C:\path\to\scada-snapshot.zip
 ```
 
 The configured-path endpoint remains for scripted tests. Interactive tests use:

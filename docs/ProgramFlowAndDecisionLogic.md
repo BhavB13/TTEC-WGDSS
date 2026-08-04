@@ -2,7 +2,7 @@
 
 > For SCADA semantics, interval quality, reserve policy, replay/live labeling,
 > and OT security, use `docs/SCADA_OSI_CONTEXT.md` and the confirmation register.
-> Capacity-risk mathematics is defined in `docs/RecommendationEngine.md`.
+> Capacity-risk mathematics is defined in `docs/RiskAndSuggestionLogic.md`.
 
 ## 1. Document Purpose
 

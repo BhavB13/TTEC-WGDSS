@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { latLng, latLngBounds, type Map as LeafletMap } from "leaflet";
+import { latLng, latLngBounds } from "leaflet";
 import { useMap } from "react-leaflet";
 
 import {

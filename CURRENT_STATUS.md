@@ -1,6 +1,18 @@
 # Current Status
 
-Last updated: 2026-08-03
+Last updated: 2026-08-04
+
+## Final Audit Candidate
+
+The working tree after `cd2ef88` contains the final cleanup and handoff audit.
+It is not tagged or approved yet. The audit removes confirmed dead artifacts,
+pins the tested direct dependencies, adds lint and dependency-security gates,
+fixes two replay defects, and rewrites the root setup guide.
+
+Use [docs/FinalAuditAndHandoffReport.md](docs/FinalAuditAndHandoffReport.md) for
+the exact cleanup, validation evidence, remaining limitations, and required
+external approvals. Keep `v1.0-handover-rc1` unchanged as the pre-audit
+release-candidate reference.
 
 ## Release State
 

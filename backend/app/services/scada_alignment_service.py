@@ -187,9 +187,6 @@ class ScadaAlignmentService:
             else:
                 reconciled += 1
 
-        selected_metrics = next(
-            item for item in metrics if item.method == SELECTED_ALIGNMENT_METHOD
-        )
         validation_status = (
             "VALID"
             if not mismatches and error_winner == SELECTED_ALIGNMENT_METHOD

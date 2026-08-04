@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import create_engine, func, select
+from sqlalchemy import create_engine, event, func, select
 from sqlalchemy.orm import sessionmaker
 
 from app.models.base import Base
@@ -688,9 +688,32 @@ def test_june_scada_overlay_maps_completed_interval_without_future_leakage(tmp_p
         )
         session.commit()
 
-    context = service.get_dashboard_context()
+    weather_queries: list[str] = []
+
+    def capture_weather_query(
+        _connection,
+        _cursor,
+        statement,
+        _parameters,
+        _context,
+        _executemany,
+    ) -> None:
+        if "FROM weather" in statement:
+            weather_queries.append(statement)
+
+    event.listen(engine, "before_cursor_execute", capture_weather_query)
+    try:
+        context = service.get_dashboard_context()
+    finally:
+        event.remove(engine, "before_cursor_execute", capture_weather_query)
 
     assert context is not None
+    assert any(
+        "WHERE" in statement
+        and ".timestamp >=" in statement
+        and ".timestamp <" in statement
+        for statement in weather_queries
+    ), weather_queries
     # Replay charts display the post-event value at its observation hour. The
     # forecast path separately gates this row by its exact available_at time.
     assert context["grid"]["current_demand_mw"] == 9999

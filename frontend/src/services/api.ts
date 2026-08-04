@@ -3,9 +3,6 @@ import type {
   CapacityPlan,
   CapacityStartActionInput,
   ForecastData,
-  GridStatus,
-  ProbabilityData,
-  RecommendationData,
   WeatherData,
   ReplayStatus,
 } from "../types/dashboard";
@@ -22,6 +19,7 @@ const API_BASE_URL = (
     }
   ).env?.VITE_API_BASE_URL ?? ""
 ).replace(/\/$/, "");
+const DEFAULT_REQUEST_TIMEOUT_MS = 45_000;
 const DASHBOARD_SNAPSHOT_PATH = "/api/v1/dashboard/snapshot";
 const LIVE_WEATHER_CURRENT_PATH = "/api/v1/weather/current";
 const LIVE_WEATHER_FORECAST_PATH = "/api/v1/weather/forecast?days=2";
@@ -33,7 +31,7 @@ const LIVE_SCADA_EXPERIMENT_PATH = "/api/v1/experiments/live-scada-snapshot";
 async function requestJson<T>(
   path: string,
   init?: RequestInit,
-  timeoutMs = 20_000,
+  timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
 ): Promise<T> {
   const controller = new AbortController();
   const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs);
@@ -104,31 +102,6 @@ export async function getLiveWeatherDisplay(): Promise<{
 
 export async function getLiveCurrentWeather(): Promise<WeatherData> {
   return requestJson<WeatherData>(LIVE_WEATHER_CURRENT_PATH);
-}
-
-export async function getCurrentWeather(): Promise<WeatherData> {
-  const snapshot = await getDashboardSnapshot();
-  return snapshot.weather;
-}
-
-export async function getForecast(): Promise<ForecastData[]> {
-  const snapshot = await getDashboardSnapshot();
-  return snapshot.forecast.items;
-}
-
-export async function getGridStatus(): Promise<GridStatus> {
-  const snapshot = await getDashboardSnapshot();
-  return snapshot.grid;
-}
-
-export async function getRecommendation(): Promise<RecommendationData> {
-  const snapshot = await getDashboardSnapshot();
-  return snapshot.recommendation;
-}
-
-export async function getProbability(): Promise<ProbabilityData> {
-  const snapshot = await getDashboardSnapshot();
-  return snapshot.probability;
 }
 
 export async function getStormTracking(options?: {

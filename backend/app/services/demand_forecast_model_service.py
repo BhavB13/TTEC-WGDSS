@@ -2139,7 +2139,6 @@ def _feature_vector(
             ),
         )
     )
-    fill_values = transform.fill_values
     vector: list[float] = []
     for column in FEATURE_COLUMNS:
         vector.append(transform.value(row, column))

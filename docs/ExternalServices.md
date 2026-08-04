@@ -28,6 +28,23 @@ ENABLE_WEATHERAPI_FALLBACK=true
 Leave both settings at their defaults for a no-account deployment. If enabled,
 the UI credits `WeatherAPI` by provider name as required by its free terms.
 
+Put the real key only in the ignored `backend/.env` file for local development,
+or inject it from `<APPROVED_SECRETS_MANAGER>` in production. Do not put it in a
+`VITE_*` variable because browser bundles expose those values. The repository
+and handoff archive contain only blank values and placeholders.
+
+## Hosted AI services
+
+WGDSS does not call a hosted artificial intelligence service. Demand inference
+uses the approved local model artifact. No OpenAI, Gemini, Anthropic, or other
+AI-service key is required or configured.
+
+A future hosted-AI integration must use a reviewed backend provider. The team
+must add a provider-specific backend configuration name, a blank `.env.example`
+entry, secret-manager injection, quota and timeout controls, output validation,
+redacted logging, tests, and updated security documentation. Do not add a real
+key to Git or expose it through the frontend.
+
 ## Licensing boundary
 
 Open-Meteo's hosted Free API is explicitly limited to non-commercial use.

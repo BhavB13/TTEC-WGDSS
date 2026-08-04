@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit --noUnusedLocals --noUnusedParameters",
     "test": "vitest run",
     "test:watch": "vitest",
     "preview": "vite preview"
@@ -19,14 +20,10 @@
     "react-leaflet": "^4.2.1"
   },
   "devDependencies": {
-    "@esbuild/linux-x64": "^0.25.12",
-    "@rollup/rollup-linux-x64-gnu": "^4.62.2",
-    "@rollup/rollup-win32-x64-msvc": "^4.62.2",
     "@testing-library/jest-dom": "^6.9.1",
     "@testing-library/react": "^16.3.2",
     "@testing-library/user-event": "^14.6.1",
     "@types/leaflet": "^1.9.19",
-    "@types/node": "^22.13.10",
     "@types/react": "^18.3.3",
     "@types/react-dom": "^18.3.0",
     "@vitejs/plugin-react": "^4.3.1",

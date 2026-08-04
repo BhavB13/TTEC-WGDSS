@@ -226,6 +226,8 @@ Do not copy a SQLite file into PostgreSQL. Use a reviewed data migration.
 Run from `backend`:
 
 ```powershell
+.\venv\Scripts\python.exe -m ruff check app scripts tests
+.\venv\Scripts\python.exe -m pip_audit -r requirements.txt
 .\venv\Scripts\python.exe -m pytest -q
 .\venv\Scripts\python.exe -m alembic check
 ```
@@ -235,6 +237,8 @@ Run from `backend`:
 Run from `frontend`:
 
 ```powershell
+npm audit --audit-level=high
+npm run typecheck
 npm test
 npm run build
 ```

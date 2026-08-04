@@ -1,7 +1,7 @@
 """initial WGDSS schema
 
 Revision ID: 87c46bdfdad4
-Revises: 
+Revises:
 Create Date: 2026-06-27 15:55:12.173189
 """
 

@@ -32,8 +32,8 @@ review.
 | KR-007 | Production packaging | Not implemented | Select service and deployment platform | Platform team |
 | KR-008 | Upload security | File type and size only | Add identity, authorization, scanning, and retention | Cybersecurity |
 | KR-009 | Timezone semantics under PostgreSQL | RESOLVED 2026-08-03. All bucketing normalises to naive Trinidad local before truncating, via `app/services/trinidad_time.py`. No migration was needed. PostgreSQL integration testing is still outstanding under `TST-009` | Database team and SCADA data owner |
-| KR-010 | Unbounded weather query | `DemoReplayService._scada_overlay` runs `select(Weather)` with no time bound and materialises every row. On the 314 MB local database under memory pressure this raised `MemoryError` and terminated the backend during `v1.0-handover-rc1` validation. Not fixed inside the release freeze | Bound the query by the replay window before any production data volume | Application team |
-| KR-011 | Cold snapshot time against the client timeout | Cold `/api/v1/dashboard/snapshot` builds measured 8.1 s to 19.1 s; the frontend aborts at 20 s and did time out twice during validation | Raise the client timeout, warm the snapshot at startup, or set an approved response-time target | Service owner |
+| KR-010 | Unbounded weather query | RESOLVED 2026-08-04. `DemoReplayService._scada_overlay` now constrains weather reads to the source replay month before materialization. A regression test checks the SQL boundary. | Retain query-boundary tests as the database grows | Application team |
+| KR-011 | Cold snapshot latency | MITIGATED 2026-08-04. A clean Python 3.12 runtime measured 19.25 s cold and 2.80 s warm after the bounded query fix. The frontend timeout is now 45 s. The original dashboard target and production service level are still unapproved. | Profile remaining cold work, warm the snapshot when approved, and define a response-time target | Service owner |
 
 ## 3. SCADA and OSI Decisions
 
@@ -190,7 +190,7 @@ Use [DocumentationAuditReport.md](DocumentationAuditReport.md).
 | SEC-006 | Network segmentation | No production design | Approve application, database, monitoring, and OT zones | OT security |
 | SEC-007 | Upload security | Suffix and byte limit only | Add identity, scanning, decompression limits, and retention | Cybersecurity |
 | SEC-008 | Central audit logging | Request logs only | Select log platform, retention, redaction, and access | Security Operations |
-| SEC-009 | Vulnerability gate | Not in CI | Approve dependency, source, and dynamic scan tools | Cybersecurity |
+| SEC-009 | Vulnerability gate | Partially implemented. CI runs Ruff, `pip-audit`, and `npm audit`; no full static, dynamic, host, or artifact scan exists | Approve the complete security scanning toolchain and failure policy | Cybersecurity |
 | SEC-010 | Dataset classification | Not defined | Classify SCADA, weather, model, and experiment data | Data governance |
 | SEC-011 | Production PostgreSQL | Not tested in CI | Select service, hardening, backup, and owner | Database team |
 | SEC-012 | Backend dependency lock | Not present | Select reproducible lock and patch process | Application and platform teams |
