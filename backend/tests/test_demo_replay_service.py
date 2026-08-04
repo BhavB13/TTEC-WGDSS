@@ -393,6 +393,71 @@ def test_full_day_forecast_never_mixes_scada_and_simulation_training(tmp_path):
         assert scada_call["actual_reveal_at"] == state.cursor_at
 
 
+def test_full_day_forecast_opens_replay_window_without_mixed_history(tmp_path):
+    """The first hours of a replay window must not raise or mix regimes.
+
+    `_mapped_wallclock_cursor` places the clock-aligned cursor on the same
+    day-of-month as the wall clock. Early in the month that lands inside the
+    first 48 hours of the replay window, where fewer than
+    `MIN_REQUIRED_HISTORY_ROWS` finalized SCADA hours exist. That state must
+    fall back to the synthetic `simulation` training regime, not to a mixed
+    SCADA/synthetic history and not to an unhandled error.
+    """
+    engine = create_engine(f"sqlite:///{tmp_path / 'window-open.db'}")
+    Base.metadata.create_all(engine)
+    session_factory = sessionmaker(bind=engine, expire_on_commit=False)
+    service = DemoReplayService(
+        session_factory=session_factory,
+        clock=lambda: datetime(
+            2026,
+            7,
+            15,
+            10,
+            tzinfo=ZoneInfo("America/Port_of_Spain"),
+        ),
+    )
+    service.ensure_seeded()
+    calls: list[dict[str, object]] = []
+
+    class CapturingForecastService:
+        def forecast_day(self, **kwargs):
+            calls.append(kwargs)
+            return SimpleNamespace(model_name="captured")
+
+    service.forecast_service = CapturingForecastService()
+    with session_factory() as session:
+        state = session.get(DemoReplayState, 1)
+        assert state is not None
+        # Sit 15 hours into the replay window, as a clock-aligned cursor does
+        # on the third day of any month.
+        state.cursor_at = state.replay_start + timedelta(hours=15)
+        opening_scada = {
+            state.replay_start + timedelta(hours=offset): SimpleNamespace(
+                timestamp=state.replay_start + timedelta(hours=offset),
+                source="SCADA",
+            )
+            for offset in range(16)
+        }
+        assert len(opening_scada) < 48
+
+        service._full_day_forecast(
+            session,
+            state,
+            [],
+            opening_scada,
+            opening_scada,
+        )
+
+        opening_call = calls[-1]
+        assert all(
+            isinstance(row, DemoObservation)
+            for row in opening_call["history"]
+        )
+        assert len(opening_call["history"]) >= 48
+        assert opening_call["cursor_at"] == state.cursor_at
+        assert opening_call["allow_ml_fit"] is True
+
+
 def test_simulated_grid_uses_live_three_source_forecast_when_injected(replay_service):
     _, session_factory = replay_service
     clock = lambda: datetime(

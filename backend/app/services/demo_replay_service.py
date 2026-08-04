@@ -1720,6 +1720,22 @@ class DemoReplayService:
         forecast_scada_overlay: dict[datetime, _ScadaReplayObservation],
     ):
         scada_regime = state.cursor_at in scada_overlay
+        available_scada_history: list[_WeatherGridObservation] = [
+            row
+            for timestamp, row in sorted(forecast_scada_overlay.items())
+            if timestamp <= state.cursor_at
+        ]
+        # A day is SCADA-backed for training only when enough finalized SCADA
+        # hours already exist. Fewer than that is a day outside complete SCADA
+        # coverage: it trains on the synthetic archive under the `simulation`
+        # label instead of mixing the two source regimes. The replay window
+        # always opens with fewer than MIN_REQUIRED_HISTORY_ROWS available
+        # hours, so a mixed history was both a provenance violation and an
+        # unhandled error for the first two days of the window.
+        scada_training_regime = (
+            scada_regime
+            and len(available_scada_history) >= MIN_REQUIRED_HISTORY_ROWS
+        )
         weather_sources = tuple(
             str(name)
             for name in (
@@ -1730,7 +1746,7 @@ class DemoReplayService:
         )
         source_signature = (
             DEMO_FORECAST_MODEL_VERSION,
-            "historical_scada" if scada_regime else "simulation",
+            "historical_scada" if scada_training_regime else "simulation",
             *weather_sources,
         )
         cache_key = (state.cursor_at, source_signature)
@@ -1742,37 +1758,21 @@ class DemoReplayService:
             day_start + timedelta(hours=23),
             state.cursor_at + timedelta(hours=6),
         )
-        history_start = state.replay_start if scada_regime else state.dataset_start
-        raw_history = list(
-            session.scalars(
-                select(DemoObservation).where(
-                    DemoObservation.timestamp >= history_start,
-                    DemoObservation.timestamp <= state.cursor_at,
-                ).order_by(DemoObservation.timestamp)
-            )
-        )
-        available_scada_history: list[_WeatherGridObservation] = [
-            row
-            for timestamp, row in sorted(forecast_scada_overlay.items())
-            if timestamp <= state.cursor_at
-        ]
-        if (
-            scada_regime
-            and len(available_scada_history) >= MIN_REQUIRED_HISTORY_ROWS
-        ):
+        if scada_training_regime:
             # Once enough historical SCADA exists, never train through a gap by
             # silently substituting deterministic demo observations. This keeps
             # one provenance regime and honors each interval's available_at.
             history = available_scada_history
             model_issue_at = history[-1].timestamp
-        elif scada_regime:
-            history = [
-                forecast_scada_overlay.get(row.timestamp, row)
-                for row in raw_history
-            ]
-            model_issue_at = state.cursor_at
         else:
-            history = raw_history
+            history = list(
+                session.scalars(
+                    select(DemoObservation).where(
+                        DemoObservation.timestamp >= state.dataset_start,
+                        DemoObservation.timestamp <= state.cursor_at,
+                    ).order_by(DemoObservation.timestamp)
+                )
+            )
             model_issue_at = state.cursor_at
         raw_day_rows = list(
             session.scalars(
@@ -1796,7 +1796,7 @@ class DemoReplayService:
             # Direct +1h..+6h forecasts use the frozen October-May release.
             # This full-day line remains a separately labelled statistical
             # profile and must never fit model parameters on revealed June.
-            allow_ml_fit=not scada_regime,
+            allow_ml_fit=not scada_training_regime,
         )
         self._forecast_cache = {cache_key: result}
         return result
