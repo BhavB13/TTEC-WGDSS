@@ -435,8 +435,10 @@ export default function ReplayLoadChart({
     <section className="grid h-full min-h-0 w-full min-w-0 grid-rows-[auto_auto_minmax(0,1fr)] overflow-hidden rounded-2xl border border-cyan-500/15 bg-slate-900/80 p-2.5 shadow-[0_0_34px_rgba(8,145,178,0.08)]">
       <div className="flex min-w-0 items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-cyan-300">{eyebrow}</p>
-          <h2 className="mt-0.5 text-sm font-semibold text-white">
+          {eyebrow ? (
+            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-cyan-300">{eyebrow}</p>
+          ) : null}
+          <h2 className={`${eyebrow ? "mt-0.5" : ""} text-sm font-semibold text-white`}>
             {heading ??
               (usesTraGeneration
               ? "Observed demand, previous-hour forecast, forward outlook, and TRA"
@@ -468,6 +470,7 @@ export default function ReplayLoadChart({
         </div>
       </div>
       <ChartKey
+        compact={compact}
         generationLabel={generationSeriesLabel}
         showGeneration={hasRevealedGeneration}
         showTemperature={hasTemperatureSeries}
@@ -692,12 +695,14 @@ export default function ReplayLoadChart({
 }
 
 function ChartKey({
+  compact,
   generationLabel,
   showGeneration,
   showTemperature,
   visible,
   onToggle,
 }: {
+  compact: boolean;
   generationLabel: string;
   showGeneration: boolean;
   showTemperature: boolean;
@@ -716,17 +721,17 @@ function ChartKey({
       aria-label="Load forecast chart key"
       className={`mt-1.5 grid w-full min-w-0 grid-cols-2 items-stretch gap-1 border-t border-slate-700/50 pt-1.5 text-[11px] font-medium text-slate-300 ${columnsClass}`}
     >
-      <ChartKeyItem label="90% forecast range" variant="band" active={visible.range} onClick={() => onToggle("range")} />
-      <ChartKeyItem label="Forward forecast" variant="forecast" active={visible.forecast} onClick={() => onToggle("forecast")} />
-      <ChartKeyItem label="Previous-hour forecast" variant="priorForecast" active={visible.priorForecast} onClick={() => onToggle("priorForecast")} />
-      <ChartKeyItem label="Historical average" variant="historical" active={visible.historical} onClick={() => onToggle("historical")} />
-      <ChartKeyItem label="Actual demand" variant="actual" active={visible.actual} onClick={() => onToggle("actual")} />
+      <ChartKeyItem label={compact ? "90% range" : "90% forecast range"} variant="band" active={visible.range} onClick={() => onToggle("range")} />
+      <ChartKeyItem label={compact ? "Forecast" : "Forward forecast"} variant="forecast" active={visible.forecast} onClick={() => onToggle("forecast")} />
+      <ChartKeyItem label={compact ? "Previous +1h" : "Previous-hour forecast"} variant="priorForecast" active={visible.priorForecast} onClick={() => onToggle("priorForecast")} />
+      <ChartKeyItem label={compact ? "Historical avg" : "Historical average"} variant="historical" active={visible.historical} onClick={() => onToggle("historical")} />
+      <ChartKeyItem label={compact ? "Actual" : "Actual demand"} variant="actual" active={visible.actual} onClick={() => onToggle("actual")} />
       {showGeneration ? (
-        <ChartKeyItem label={generationLabel} variant="generation" active={visible.generation} onClick={() => onToggle("generation")} />
+        <ChartKeyItem label={compact ? "Generation (TRA)" : generationLabel} variant="generation" active={visible.generation} onClick={() => onToggle("generation")} />
       ) : null}
       {showTemperature ? (
         <ChartKeyItem
-          label="Temperature · observed / forecast"
+          label={compact ? "Temperature" : "Temperature · observed / forecast"}
           variant="temperature"
           active={visible.temperature}
           onClick={() => onToggle("temperature")}

@@ -781,7 +781,13 @@ function HomeTab({
         </div>
 
         <div className="home-primary-grid">
-          <ReplayLoadChart replay={replay} theme={theme} compact />
+          <ReplayLoadChart
+            replay={replay}
+            theme={theme}
+            compact
+            eyebrow=""
+            heading="Demand, TRA, and forecast outlook"
+          />
           <ReplayWeatherPanel weather={weather} forecastItems={forecastItems} />
         </div>
       </>
@@ -1173,11 +1179,7 @@ function OperationsTab({
         />
       </div>
 
-      {/* These three are system-level quantities, not unit-level. They sat
-          inside the Unit Readiness card, which pushed that panel's list ~65px
-          below the Station Dispatch list and left the two columns visibly
-          unaligned. Hoisting them lets both lists start on the same baseline. */}
-      <div className="grid grid-cols-3 gap-2.5">
+      <div className="grid grid-cols-3 gap-2">
         <MiniMetric
           label={usesTraGeneration ? "TRA-Demand Gap" : "Generation-Demand Gap"}
           value={formatSignedMegawatts(generationBalance)}
@@ -1196,12 +1198,12 @@ function OperationsTab({
         />
       </div>
 
-      <div className="grid min-h-0 flex-1 gap-2.5 xl:grid-cols-2">
+      <div className="grid min-h-0 flex-1 gap-2 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
         <PanelCard
           title="Station Dispatch"
           className="h-full min-h-0 w-full min-w-0"
         >
-          <div className="grid h-full min-h-0 auto-rows-fr gap-2 overflow-auto">
+          <div className="grid min-h-0 grid-cols-1 content-start gap-1.5 overflow-auto pr-0.5 2xl:h-full 2xl:grid-cols-2 2xl:auto-rows-fr">
             {stationDispatch.length > 0 ? (
               stationDispatch.map((station) => {
                 const utilization =
@@ -1213,7 +1215,7 @@ function OperationsTab({
                 return (
                   <div
                     key={station.stationName}
-                    className="grid min-h-[6.5rem] min-w-0 grid-rows-[auto_auto_auto] content-center gap-3 rounded-xl border border-slate-800 bg-slate-950/60 p-3 shadow-inner shadow-black/20"
+                    className="grid min-h-[6rem] min-w-0 grid-rows-[auto_auto_auto] content-center gap-2 rounded-xl border border-slate-800 bg-slate-950/60 p-2.5 shadow-inner shadow-black/20"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <p className="min-w-0 break-words text-sm font-semibold text-white">
@@ -1223,7 +1225,7 @@ function OperationsTab({
                         {station.onlineUnits}/{station.totalUnits} online
                       </span>
                     </div>
-                    <div className="grid grid-cols-4 gap-2 text-center">
+                    <div className="grid grid-cols-4 gap-1 text-center">
                       <StationDatum
                         label={usesTraGeneration ? "TRA Share" : "Output"}
                         value={`${station.outputMw.toFixed(0)} MW`}
@@ -1251,7 +1253,7 @@ function OperationsTab({
           <div className="flex h-full min-h-0 flex-col gap-2">
             <div className="min-h-0 flex-1 overflow-auto rounded-xl border border-slate-800 bg-slate-950/45">
               {generationUnits.length > 0 ? (
-                <div className="grid h-full min-h-0 auto-rows-fr divide-y divide-slate-800">
+                <div className="divide-y divide-slate-800">
                   {generationUnits.map((unit) => {
                     const utilization =
                       unit.available_capacity_mw > 0
@@ -1266,7 +1268,7 @@ function OperationsTab({
                         // The metric group's minimum was squeezing the unit
                         // identifier until it ellipsised. Unit names must stay
                         // readable, so the metrics yield the space.
-                        className="grid min-h-[5rem] min-w-0 grid-cols-[minmax(0,1.1fr)_minmax(12rem,0.9fr)] items-center gap-3 px-3 py-2"
+                        className="grid min-h-[4.5rem] min-w-0 grid-cols-[minmax(0,1.1fr)_minmax(11rem,0.9fr)] items-center gap-2.5 px-3 py-1.5"
                       >
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
@@ -1603,8 +1605,8 @@ function RiskGaugeTab({
   const topDrivers = selectTopRiskDrivers(drivers, 4);
   const visibleDrivers = showAllDrivers ? drivers : topDrivers;
   return (
-    <div className="grid h-full min-h-0 w-full min-w-0 grid-rows-2 gap-2.5 overflow-hidden">
-      <div className="grid min-h-0 min-w-0 gap-2.5 xl:grid-cols-[minmax(16rem,0.3fr)_minmax(0,0.7fr)]">
+    <div className="grid h-full min-h-0 w-full min-w-0 grid-rows-[minmax(0,1.12fr)_minmax(0,0.88fr)] gap-2 overflow-hidden">
+      <div className="grid min-h-0 min-w-0 gap-2 xl:grid-cols-[minmax(15rem,0.28fr)_minmax(0,0.72fr)]">
         <ProbabilityGauge
           probability={probability}
           className="h-full min-h-0 w-full min-w-0"
@@ -1617,47 +1619,56 @@ function RiskGaugeTab({
         />
       </div>
 
-      <div className="grid min-h-0 min-w-0 gap-2.5 overflow-hidden xl:grid-cols-[minmax(0,1.05fr)_minmax(21rem,0.95fr)]">
+      <div className="grid min-h-0 min-w-0 gap-2 overflow-hidden xl:grid-cols-[minmax(0,0.88fr)_minmax(22rem,1.12fr)]">
         <PanelCard
           title="Generation Need Evidence"
           className="h-full min-h-0 w-full min-w-0"
         >
-          <div className="grid h-full min-h-0 grid-cols-2 auto-rows-fr gap-1.5 sm:grid-cols-4">
+          <div className="grid h-full min-h-0 grid-cols-3 auto-rows-fr gap-1.5">
             <MiniMetric
               label="Maximum Need Without Action"
               value={formatPlanRisk(capacityPlan?.baseline_peak_risk_percent, probability)}
+              dense
             />
             <MiniMetric
               label="Peak Forecast Demand"
               value={`${probability.forecast_demand_mw.toFixed(1)} MW`}
+              dense
             />
             <MiniMetric
               label="Observed TRA"
               value={formatOptionalMegawatts(capacityPlan?.current_tra_mw)}
+              dense
             />
             <MiniMetric
               label="Peak Reserve"
               value={formatOptionalMegawatts(getPeakPlanPoint(capacityPlan)?.baseline_reserve_mw)}
+              dense
             />
             <MiniMetric
               label="Maximum Need After Plan"
               value={formatOptionalPercent(capacityPlan?.post_plan_peak_risk_percent)}
+              dense
             />
             <MiniMetric
               label="TRA With Starts"
               value={formatOptionalMegawatts(getPeakPlanPoint(capacityPlan)?.planned_tra_mw)}
+              dense
             />
             <MiniMetric
               label="Risk Reduction"
               value={formatPercentagePoints(capacityPlan?.risk_reduction_percentage_points)}
+              dense
             />
             <MiniMetric
               label="TRA Quality"
               value={formatTraQuality(capacityPlan)}
+              dense
             />
             <MiniMetric
               label="TRA Age"
               value={formatTraAge(capacityPlan)}
+              dense
             />
           </div>
         </PanelCard>
@@ -2339,20 +2350,20 @@ function AnalyticsTab({
   );
 
   return (
-    <div className="grid h-full min-h-0 w-full min-w-0 gap-2.5 xl:grid-cols-[minmax(260px,0.36fr)_minmax(0,0.64fr)]">
-      <div className="grid h-full min-h-0 gap-2.5">
-        <PanelCard title={replay ? "Replay Data Provenance" : "Calibration Summary"} className="min-h-0">
-          <div className="grid h-full min-h-0 auto-rows-fr grid-cols-2 gap-2">
+    <div className="grid h-full min-h-0 w-full min-w-0 gap-2 xl:grid-cols-[minmax(18rem,0.32fr)_minmax(0,0.68fr)]">
+      <div className="grid h-full min-h-0 grid-rows-[auto_minmax(0,1fr)] gap-2 overflow-hidden">
+        <PanelCard title={replay ? "Replay Data Provenance" : "Calibration Summary"} className="min-h-0" fitContent>
+          <div className="grid min-h-0 grid-cols-3 gap-1.5">
             {replay ? (
               <>
-                <MiniMetric label="Synthetic Context Months" value={`${replay.summary.historical_months}`} />
-                <MiniMetric label="Synthetic Context Records" value={replay.summary.historical_record_count.toLocaleString()} />
-                <MiniMetric label="Context Average Demand" value={`${replay.summary.historical_average_demand_mw.toFixed(0)} MW`} />
-                <MiniMetric label="Context Peak Demand" value={`${replay.summary.historical_peak_demand_mw.toFixed(0)} MW`} />
-                <MiniMetric label="SCADA Source Window" value={sourceWindow} />
-                <MiniMetric label="Revealed SCADA Hours" value={`${replay.status.revealed_records}/${replay.status.total_replay_records}`} />
-                <div className="col-span-2 rounded-lg border border-cyan-500/20 bg-cyan-500/5 px-2 py-1.5 text-center text-[11px] leading-snug text-cyan-100">
-                  Display calendar: {replay.summary.replay_month_label}. June values use {scadaStatus?.source_system ?? "historical SCADA exports"} from {sourceWindow}, remapped onto the display calendar. The other months are synthetic context.
+                <MiniMetric label="Context Months" value={`${replay.summary.historical_months}`} dense />
+                <MiniMetric label="Context Records" value={replay.summary.historical_record_count.toLocaleString()} dense />
+                <MiniMetric label="Average Demand" value={`${replay.summary.historical_average_demand_mw.toFixed(0)} MW`} dense />
+                <MiniMetric label="Peak Demand" value={`${replay.summary.historical_peak_demand_mw.toFixed(0)} MW`} dense />
+                <MiniMetric label="SCADA Window" value={sourceWindow.split(",")[0]} dense />
+                <MiniMetric label="Revealed Hours" value={`${replay.status.revealed_records}/${replay.status.total_replay_records}`} dense />
+                <div className="col-span-3 rounded-lg border border-cyan-500/20 bg-cyan-500/5 px-2 py-1 text-center text-[11px] leading-snug text-cyan-100">
+                  June 2025 uses the {sourceWindow} OSI replay, remapped to the display calendar. Other months are synthetic.
                 </div>
               </>
             ) : (
@@ -2397,7 +2408,7 @@ function AnalyticsTab({
             label="Source"
             value={calibration?.source_archive?.split("\\").pop()?.split("/").pop() ?? "Unavailable"}
                 />
-          <div className="col-span-2 min-h-0">
+          <div className="col-span-3 min-h-0">
             <MiniMetric
               label="Selection"
               value={calibration?.selection_reason ?? "Calibration data unavailable"}
@@ -2454,20 +2465,23 @@ function ModelStatusPanel({
   );
 
   return (
-    <PanelCard title="Forecast Assurance" className="min-h-0">
-      <div className="grid h-full min-h-0 grid-rows-[auto_auto_auto_minmax(0,1fr)_auto] gap-1.5">
+    <PanelCard title="Forecast Assurance" className="min-h-0 overflow-hidden">
+      <div className="grid h-full min-h-0 auto-rows-auto gap-1.5 overflow-auto pr-0.5">
         <div className="grid grid-cols-2 gap-1.5 lg:grid-cols-3">
           <MiniMetric
             label="Active Model"
             value={modelStatus?.active_model ?? primaryHorizon?.model_name ?? "Unavailable"}
+            dense
           />
           <MiniMetric
             label="Model Version"
             value={modelStatus?.model_version ?? primaryHorizon?.model_version ?? "Unavailable"}
+            dense
           />
           <MiniMetric
             label="Validation Status"
-            value={modelStatus?.validation_status ?? primaryHorizon?.validation_status ?? "Unavailable"}
+            value={formatStatusLabel(modelStatus?.validation_status ?? primaryHorizon?.validation_status ?? "Unavailable")}
+            dense
           />
           <MiniMetric
             label="1h Point Forecast"
@@ -2476,6 +2490,7 @@ function ModelStatusPanel({
                 ? `${(primaryHorizon.p50_demand_mw ?? primaryHorizon.forecast_demand_mw).toFixed(0)} MW`
                 : "Unavailable"
             }
+            dense
           />
           <MiniMetric
             label="1h Forecast Uncertainty"
@@ -2484,10 +2499,12 @@ function ModelStatusPanel({
                 ? `±${primaryHorizon.forecast_uncertainty_mw.toFixed(0)} MW`
                 : "Unavailable"
             }
+            dense
           />
           <MiniMetric
             label="Replay Data Mode"
             value={scadaStatus?.mode ? formatStatusLabel(scadaStatus.mode) : "Unavailable"}
+            dense
           />
         </div>
 
@@ -2504,7 +2521,7 @@ function ModelStatusPanel({
           </div>
         ) : null}
 
-        <div className="min-h-0 overflow-auto rounded-lg border border-slate-800 bg-slate-950/45">
+        <div className="max-h-28 min-h-0 overflow-auto rounded-lg border border-slate-800 bg-slate-950/45">
           {hasHorizonMetrics ? (
             <>
               <div className="grid grid-cols-[0.55fr_1.25fr_repeat(3,0.8fr)] gap-1 border-b border-slate-800 px-2 py-1 text-center text-[11px] uppercase tracking-[0.08em] text-slate-400">
@@ -2556,13 +2573,15 @@ function PanelCard({
   title,
   children,
   className = "",
+  fitContent = false,
 }: {
   title: string;
   children: ReactNode;
   className?: string;
+  fitContent?: boolean;
 }) {
   return (
-    <div className={`flex h-full min-h-0 w-full min-w-0 flex-col rounded-2xl border border-cyan-500/15 bg-slate-900/80 p-2.5 shadow-[0_0_34px_rgba(8,145,178,0.08)] ${className}`}>
+    <div className={`flex ${fitContent ? "h-auto" : "h-full"} min-h-0 w-full min-w-0 flex-col rounded-2xl border border-cyan-500/15 bg-slate-900/80 p-2.5 shadow-[0_0_34px_rgba(8,145,178,0.08)] ${className}`}>
       {title ? (
         <p className="text-xs font-semibold uppercase tracking-[0.2em] text-cyan-300">
           {title}
@@ -2601,9 +2620,21 @@ function ForecastAttribution({
   );
 }
 
-function MiniMetric({ label, value }: { label: string; value: string }) {
+function MiniMetric({
+  label,
+  value,
+  dense = false,
+}: {
+  label: string;
+  value: string;
+  dense?: boolean;
+}) {
   return (
-    <div className="flex h-full min-h-[3.5rem] flex-col items-center justify-center rounded-xl border border-slate-800 bg-slate-950/60 px-2.5 py-1.5 text-center">
+    <div
+      className={`flex h-full flex-col items-center justify-center rounded-xl border border-slate-800 bg-slate-950/60 text-center ${
+        dense ? "min-h-[2.65rem] px-2 py-1" : "min-h-[3.5rem] px-2.5 py-1.5"
+      }`}
+    >
       <p className="text-[11px] uppercase tracking-[0.12em] text-slate-400">{label}</p>
       <p className="mt-0.5 min-w-0 break-words text-[0.8rem] font-semibold leading-snug text-white">{value}</p>
     </div>
