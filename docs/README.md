@@ -113,7 +113,6 @@ Important reference files include:
 - `docs/DEMO_REPLAY.md`
 - `docs/LIVE_SCADA_SNAPSHOT_EXPERIMENT.md`
 - `docs/ML_FORECAST_INTEGRITY_AUDIT.md`
-- `docs/handover/`
 
 See [DocumentationAuditReport.md](DocumentationAuditReport.md) before using an
 older file as an implementation contract.

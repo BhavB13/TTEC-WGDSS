@@ -28,7 +28,7 @@ The audit inspected:
 - Continuous integration.
 - Local launch files.
 - Data and experiment directories.
-- Existing root, `docs`, `docs/handover`, and `frontend/docs` documents.
+- Existing root, `docs`, and `frontend/docs` documents.
 
 No production code changed during this documentation phase.
 
@@ -238,15 +238,15 @@ The expanded guide now records:
 | File | Audit status | Action |
 | --- | --- | --- |
 | `docs/SystemArchitecture.md` | Outdated | Replaced in this phase |
-| `docs/Architecture.md` | Empty | Legacy placeholder |
+| `docs/Architecture.md` | Empty | Removed at `v1.0-handover-rc1` |
 | `docs/BackendArchitecture.md` | Outdated and incomplete | Use canonical architecture and inventory |
 | `docs/FrontendArchitecture.md` | Partly outdated | Use `FrontendGuide.md` |
 | `docs/APIContract.md` | Detailed but can lag current experiment fields | Use `APIReference.md`; retain for traceability |
-| `docs/ApiContracts.md` | Empty | Legacy placeholder |
+| `docs/ApiContracts.md` | Empty | Removed at `v1.0-handover-rc1` |
 | `docs/DatabaseDesign.md` | Outdated | Replaced in this phase |
-| `docs/DatabaseSchema.md` | Empty | Legacy placeholder |
-| `docs/DashboardSpec.md` | Empty | Legacy placeholder |
-| `docs/PRD.md` | Empty | Legacy placeholder |
+| `docs/DatabaseSchema.md` | Empty | Removed at `v1.0-handover-rc1` |
+| `docs/DashboardSpec.md` | Empty | Removed at `v1.0-handover-rc1` |
+| `docs/PRD.md` | Empty | Removed at `v1.0-handover-rc1` |
 
 ### 4.3 Flow and Decision Documents
 
@@ -290,46 +290,50 @@ The expanded guide now records:
 | `docs/DEMO_REPLAY.md` | Current replay reference | Retain |
 | `docs/PRESENT_TIME_NAVIGATION.md` | Current navigation reference | Retain |
 
-### 4.6 Existing Handover Directory
+### 4.6 Superseded Handover Directory
 
-| File | Audit status | Action |
-| --- | --- | --- |
-| `docs/handover/README.md` | Strong prior index | Retain; new `docs/README.md` is canonical |
-| `docs/handover/SYSTEM_CONTEXT.md` | Useful | Retain |
-| `docs/handover/ARCHITECTURE.md` | Useful and detailed | Retain |
-| `docs/handover/FILE_AND_COMPONENT_MAP.md` | Useful | Superseded by component inventory |
-| `docs/handover/API_AND_DATABASE.md` | Useful | Use new separate API and database documents |
-| `docs/handover/CONFIGURATION_REFERENCE.md` | Useful | Use new canonical configuration reference |
-| `docs/handover/DATA_AND_ANALYTICS.md` | Useful detailed reference | Retain |
-| `docs/handover/INSTALL_CONFIG_DEPLOY.md` | Useful but combines several concerns | Use new separate guides |
-| `docs/handover/OPERATIONS_RUNBOOK.md` | Useful detailed reference | Retain |
-| `docs/handover/SECURITY_AND_GOVERNANCE.md` | Useful | Retain |
-| `docs/handover/TESTING_AND_RELEASE.md` | Useful | Retain |
-| `docs/handover/HANDOVER_STATUS.md` | Useful status register | Retain and update before transfer |
+The audit originally recorded the 12-file `docs/handover/` set as material to
+retain. That decision was reversed during release consolidation. The set was
+compared with the canonical documents, current content was merged where
+needed, and the set was removed at `v1.0-handover-rc1`.
+
+Use [README.md](README.md) for the canonical document index. Do not recreate
+the former handover directory. This note preserves the earlier retain decision
+and its reversal.
 
 ### 4.7 Frontend-Local Documents
 
 | File | Audit status | Action |
 | --- | --- | --- |
-| `frontend/README.md` | Vite-local reference | Use root and canonical docs first |
-| `frontend/docs/PROJECT_STATUS.md` | Outdated early status | Legacy |
-| `frontend/docs/ApiContracts.md` | Empty | Legacy placeholder |
+| `frontend/README.md` | Empty | Removed at `v1.0-handover-rc1`. Use the root README and the canonical docs. |
+| `frontend/docs/PROJECT_STATUS.md` | Outdated early status | Removed at `v1.0-handover-rc1`. Superseded by `CURRENT_STATUS.md`. |
+| `frontend/docs/ApiContracts.md` | Empty | Removed at `v1.0-handover-rc1`. |
+
+`frontend/docs/` is now empty and has been removed. The frontend is documented
+by [FrontendGuide.md](FrontendGuide.md).
 
 ## 5. Duplicate Document Groups
 
-| Topic | Duplicate files |
-| --- | --- |
-| API | `APIContract.md`, `ApiContracts.md`, `frontend/docs/ApiContracts.md`, `handover/API_AND_DATABASE.md` |
-| Architecture | `Architecture.md`, `SystemArchitecture.md`, `BackendArchitecture.md`, `FrontendArchitecture.md`, `handover/ARCHITECTURE.md` |
-| Database | `DatabaseDesign.md`, `DatabaseSchema.md`, `handover/API_AND_DATABASE.md` |
-| Operations | `RUNBOOK.md`, `OperationsGuide.md`, `handover/OPERATIONS_RUNBOOK.md` |
-| Launch and deployment | `LAUNCH_AND_DEPLOYMENT.md`, `handover/INSTALL_CONFIG_DEPLOY.md` |
-| Flow diagrams | `ProgramFlowAndDecisionLogic.md`, both WGDSS flowchart sets |
-| Component map | `SystemComponentFileMap.md`, `handover/FILE_AND_COMPONENT_MAP.md` |
+This table records the duplication the audit found. Files marked `[removed]`
+were deleted during the `v1.0-handover-rc1` release consolidation and no longer
+exist. They are listed so the original finding stays readable.
 
-The new `docs/README.md` identifies the canonical file for each topic.
+| Topic | Duplicate files | Canonical file now |
+| --- | --- | --- |
+| API | `APIContract.md`, `ApiContracts.md` `[removed]`, `frontend/docs/ApiContracts.md` `[removed]` | [APIReference.md](APIReference.md) |
+| Architecture | `Architecture.md` `[removed]`, `SystemArchitecture.md`, `BackendArchitecture.md`, `FrontendArchitecture.md` | [SystemArchitecture.md](SystemArchitecture.md) |
+| Database | `DatabaseDesign.md`, `DatabaseSchema.md` `[removed]` | [DatabaseDesign.md](DatabaseDesign.md) |
+| Operations | `RUNBOOK.md`, `OperationsGuide.md` | [OperationsManual.md](OperationsManual.md) |
+| Launch and deployment | `LAUNCH_AND_DEPLOYMENT.md` | [DeploymentAndRelease.md](DeploymentAndRelease.md) |
+| Flow diagrams | `ProgramFlowAndDecisionLogic.md`, both WGDSS flowchart sets | [ProgramFlowAndDecisionLogic.md](ProgramFlowAndDecisionLogic.md) |
+| Component map | `SystemComponentFileMap.md` | [TechnicalComponentInventory.md](TechnicalComponentInventory.md) |
+| Product requirements | `PRD.md` `[removed]`, `DashboardSpec.md` `[removed]` | None. Both were empty placeholders. |
 
-No legacy file was deleted.
+The `docs/README.md` index identifies the canonical file for each topic.
+
+No legacy file was deleted during the audit phase itself. The later
+`v1.0-handover-rc1` consolidation removed the superseded `docs/handover/` set,
+the seven empty placeholder documents, and `frontend/docs/PROJECT_STATUS.md`.
 
 ## 6. Previously Undocumented or Under-Documented Code
 

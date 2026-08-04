@@ -98,6 +98,12 @@ Do not reconstruct it from TRA minus demand.
 
 Do not join source rows by row number.
 
+The SCADA alignment check rebuilds hourly demand from raw intervals. It uses
+duration-weighted interval overlap and compares it with containing-interval
+and nearest-interval midpoint methods on a chronological holdout. It then
+compares stored hourly demand with the rebuilt overlap result. A difference
+greater than 0.1 MW is a reconciliation mismatch.
+
 ### 6.2 `current_demand_mw`
 
 | Attribute | Rule |

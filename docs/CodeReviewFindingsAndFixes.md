@@ -288,20 +288,18 @@ in the same finding:
 | `docs/FrontendGuide.md` | Removed a instruction to treat the deleted provider file as dormant, which contradicted the correction earlier in the same document. |
 | `docs/SystemArchitecture.md` | Updated the component diagram, which still drew the removed provider as a node. |
 
-Five legacy documents describe removed items and are designated reference
-material rather than canonical. None was visibly marked obsolete at the point
-of use, so each now carries a supersession banner naming the removed item, the
-current document, and this register:
+One legacy document describes a removed item and is designated reference
+material rather than canonical. It carries a supersession banner naming the
+removed item, the current document, and this register:
 
 ```text
 docs/PRESENT_TIME_NAVIGATION.md
-docs/handover/ARCHITECTURE.md
-docs/handover/CONFIGURATION_REFERENCE.md
-docs/handover/INSTALL_CONFIG_DEPLOY.md
-docs/handover/FILE_AND_COMPONENT_MAP.md
 ```
 
-Their bodies are unchanged. They remain historical evidence.
+The former `docs/handover/` documents named in the original review were later
+consolidated into the canonical documentation and removed at
+`v1.0-handover-rc1`. This record retains the review context without retaining
+the superseded files.
 
 ### 3.7 Remaining Fixed Findings
 
