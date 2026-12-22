@@ -13,11 +13,13 @@ from app.core.config import Settings, settings
 from app.telemetry.client import ScadaApiClient, ScadaApiError, TelemetrySource
 from app.telemetry.clock import hour_floor, utc_now
 from app.telemetry.fields import FIELDS, tag_map
-from app.telemetry.store import TelemetryStore
+from app.telemetry.store import LIVE_SOURCE, SIMULATOR_SOURCE, TelemetryStore
 
 logger = logging.getLogger(__name__)
 
 MAX_BACKOFF_SECONDS = 300
+# A feed this far behind is still re-read from its last reading on every poll.
+TAIL_LIMIT = timedelta(hours=2)
 
 
 @dataclass
@@ -94,7 +96,12 @@ class TelemetryCollector:
             if state is None or state.searched_through is None:
                 key = (oldest, True)
             else:
-                start = state.searched_through - overlap
+                start = state.searched_through
+                # Asking is not receiving: a late feed still owes this period.
+                last = self.store.last_observed(name)
+                if last is not None and now - last <= TAIL_LIMIT:
+                    start = min(start, last)
+                start -= overlap
                 rescan = state.last_rescan_at is None or now - state.last_rescan_at >= rescan_every
                 if rescan:
                     # The last day is enough: older holes were already asked for
@@ -116,7 +123,15 @@ class TelemetryCollector:
             self.health.unknown_tags += sum(
                 item.tag not in self.fields_by_tag for item in batch.readings
             )
-            new = self.store.add_raw(batch.readings, self.fields_by_tag, now)
+            source = SIMULATOR_SOURCE if batch.simulated else LIVE_SOURCE
+            existing = self.store.collected_source()
+            if batch.readings and existing not in (None, source):
+                raise ScadaApiError(
+                    "This database already holds "
+                    + ("simulated" if existing == SIMULATOR_SOURCE else "real SCADA")
+                    + " readings. Use a separate database"
+                )
+            new = self.store.add_raw(batch.readings, self.fields_by_tag, now, source)
             for name, times in new.items():
                 self.store.rebuild(name, min(times), max(times), now)
                 added[name] = added.get(name, 0) + len(times)

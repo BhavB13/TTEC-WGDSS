@@ -71,6 +71,8 @@ These are engineering defaults that T&TEC should confirm. Change them with
 | A jump with nothing after it yet | Held back until the next reading |
 | Exactly the same value for too long | Repeats rejected as `stuck` |
 | Quality code WGDSS does not recognise | Used, marked `UNCERTAIN` |
+| Unit is kW, GW or °F | Converted |
+| Unit is anything else unexpected | Rejected |
 
 A real blackout is therefore kept, while a single false zero is removed. If the
 API sends a reading only when a value changes, tell the WGDSS maintainer: the
@@ -83,7 +85,7 @@ An hourly mean needs readings covering 90% of the hour. Otherwise it stays empty
 | State | Meaning |
 |---|---|
 | `LIVE` | All grid readings are at most 3 minutes old |
-| `DELAYED` | Demand is usable, but it or another grid reading is late |
+| `DELAYED` | A grid reading is late, or its newest value is not trusted yet |
 | `REPLAY` | Demand is over 15 minutes old. Nothing may be shown as current |
 
 `GET /api/v1/telemetry/status` reports the state, each reading's age, collector
@@ -102,6 +104,10 @@ python scripts/run_scada_simulator.py --port 8100
 SCADA_API_ENABLED=true  SCADA_API_URL=http://127.0.0.1:8100/readings
 SCADA_API_AUTH_MODE=bearer  SCADA_API_TOKEN=simulator-only  GRID_PROVIDER=scada_api
 ```
+
+The simulator marks every answer, so WGDSS labels its readings as simulated and
+refuses to mix them with real ones in one database. Use a separate
+`DATABASE_URL` for simulator work.
 
 `POST /faults` on the simulator creates outages, delays, spikes, frozen sensors
 and bad quality.

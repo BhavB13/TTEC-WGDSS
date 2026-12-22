@@ -44,6 +44,11 @@ class RawReading:
 class ReadingBatch:
     readings: list[RawReading] = field(default_factory=list)
     malformed: int = 0
+    # True when the answer came from the WGDSS simulator.
+    simulated: bool = False
+
+
+SIMULATOR_HEADER = "X-WGDSS-Simulator"
 
 
 class TelemetrySource(Protocol):
@@ -115,7 +120,8 @@ class ScadaApiClient:
         batch = ReadingBatch()
         seen_cursors: set[str] = set()
         for _ in range(MAX_PAGES):
-            payload = self._get(params)
+            payload, simulated = self._get(params)
+            batch.simulated = batch.simulated or simulated
             records = _path(payload, config.SCADA_API_RECORDS_PATH)
             if not isinstance(records, list):
                 raise ScadaApiError("SCADA API response has no readings list where expected")
@@ -135,7 +141,7 @@ class ScadaApiClient:
             params = {**params, config.SCADA_API_PARAM_CURSOR: str(cursor)}
         raise ScadaApiError("SCADA API returned too many pages")
 
-    def _get(self, params: dict[str, str]) -> Any:
+    def _get(self, params: dict[str, str]) -> tuple[Any, bool]:
         try:
             with self.session.get(
                 self.url,
@@ -149,6 +155,7 @@ class ScadaApiClient:
             ) as response:
                 if response.status_code != 200:
                     raise ScadaApiError(f"SCADA API answered HTTP {response.status_code}")
+                simulated = SIMULATOR_HEADER in response.headers
                 body = bytearray()
                 for chunk in response.iter_content(65536):
                     body.extend(chunk)
@@ -158,7 +165,7 @@ class ScadaApiClient:
             # str(exc) may contain the full request address.
             raise ScadaApiError(f"SCADA API unreachable ({type(exc).__name__})") from None
         try:
-            return json.loads(body)
+            return json.loads(body), simulated
         except ValueError:
             raise ScadaApiError("SCADA API did not return valid JSON") from None
 

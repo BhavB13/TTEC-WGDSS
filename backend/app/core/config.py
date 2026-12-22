@@ -1,3 +1,4 @@
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -101,7 +102,7 @@ class Settings(BaseSettings):
     SCADA_API_PASSWORD: str = ""
     SCADA_API_CA_CERT_PATH: str = ""
     SCADA_API_ALLOW_INSECURE_HTTP: bool = False
-    SCADA_API_TIMEOUT_SECONDS: float = 15.0
+    SCADA_API_TIMEOUT_SECONDS: float = Field(15.0, gt=0)
     SCADA_API_TIMEZONE: str = "America/Port_of_Spain"
     SCADA_API_TAG_MAP_JSON: str = ""
     SCADA_API_PARAM_TAGS: str = "tags"
@@ -117,18 +118,18 @@ class Settings(BaseSettings):
     SCADA_API_FIELD_UNIT: str = "unit"
     SCADA_API_GOOD_QUALITY: str = "good"
     SCADA_API_BAD_QUALITY: str = "bad,invalid,failed"
-    SCADA_API_POLL_SECONDS: int = 60
-    SCADA_API_CHUNK_HOURS: int = 6
-    SCADA_API_MAX_BACKFILL_HOURS: int = 168
+    SCADA_API_POLL_SECONDS: int = Field(60, ge=1)
+    SCADA_API_CHUNK_HOURS: int = Field(6, ge=1)
+    SCADA_API_MAX_BACKFILL_HOURS: int = Field(168, ge=1)
     # Each poll re-reads this much, so slightly late readings are not missed.
-    SCADA_API_OVERLAP_SECONDS: int = 300
+    SCADA_API_OVERLAP_SECONDS: int = Field(300, ge=0)
     # Longer holes are asked for again at this interval.
-    SCADA_API_RESCAN_MINUTES: int = 30
+    SCADA_API_RESCAN_MINUTES: int = Field(30, ge=1)
     TELEMETRY_RULES_JSON: str = ""
     # Readings further apart than this are never joined up.
-    TELEMETRY_MAX_GAP_MINUTES: int = 10
-    TELEMETRY_LIVE_MAX_AGE_SECONDS: int = 180
-    TELEMETRY_DELAYED_MAX_AGE_SECONDS: int = 900
+    TELEMETRY_MAX_GAP_MINUTES: int = Field(10, ge=1)
+    TELEMETRY_LIVE_MAX_AGE_SECONDS: int = Field(180, ge=1)
+    TELEMETRY_DELAYED_MAX_AGE_SECONDS: int = Field(900, ge=1)
 
     # Historical trend-export policy. These defaults preserve current prototype
     # behavior and are not confirmed T&TEC/OSI production rules.

@@ -25,10 +25,8 @@ class TelemetryRaw(Base):
     source: Mapped[str] = mapped_column(String(32), nullable=False, default="scada_api")
 
     __table_args__ = (
-        UniqueConstraint(
-            "source", "tag", "observed_at", "raw_value", "raw_quality",
-            name="uq_telemetry_raw_reading",
-        ),
+        # Not unique: a source may revise a reading, even back to an old value.
+        Index("idx_telemetry_raw_tag_time", "source", "tag", "observed_at"),
         Index("idx_telemetry_raw_field_time", "field", "observed_at"),
     )
 
@@ -41,7 +39,8 @@ class TelemetryClean(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     field: Mapped[str] = mapped_column(String(40), nullable=False)
     observed_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
-    received_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    # When this judgement became possible, which can be after the reading itself.
+    known_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     value: Mapped[float | None] = mapped_column(Float, nullable=True)
     status: Mapped[str] = mapped_column(String(16), nullable=False)
     flags: Mapped[str] = mapped_column(Text, nullable=False, default="[]")

@@ -16,7 +16,7 @@ def config(**values):
 
 class FakeResponse:
     def __init__(self, body: bytes, status: int = 200):
-        self.body, self.status_code = body, status
+        self.body, self.status_code, self.headers = body, status, {}
 
     def __enter__(self):
         return self

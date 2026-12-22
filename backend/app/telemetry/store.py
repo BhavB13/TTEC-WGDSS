@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import exists, func, select
 
 from app.core.config import Settings, settings
 from app.database.session import SessionLocal
@@ -21,6 +21,8 @@ from app.telemetry.clock import hour_floor, hours_between
 from app.telemetry.fields import cleaning_rules
 
 LIVE_SOURCE = "scada_api"
+SIMULATOR_SOURCE = "simulator"
+COLLECTED_SOURCES = (LIVE_SOURCE, SIMULATOR_SOURCE)
 
 
 class TelemetryStore:
@@ -40,53 +42,89 @@ class TelemetryStore:
         received_at: datetime,
         source: str = LIVE_SOURCE,
     ) -> dict[str, list[datetime]]:
-        """Store unseen readings and return their times per field."""
+        """Store new or revised readings.
 
-        unique = {
-            (item.tag, item.observed_at, item.raw_value, item.raw_quality): item
-            for item in readings
-            if item.tag in fields_by_tag
-        }
-        added: dict[str, list[datetime]] = {}
-        if not unique:
-            return added
-        times = [key[1] for key in unique]
-        columns = (
-            TelemetryRaw.tag,
-            TelemetryRaw.observed_at,
-            TelemetryRaw.raw_value,
-            TelemetryRaw.raw_quality,
-        )
+        Returns the times still waiting to be judged in the period the readings
+        cover. That includes any left behind by an interrupted run.
+        """
+
+        wanted = [item for item in readings if item.tag in fields_by_tag]
+        if not wanted:
+            return {}
+        times = [item.observed_at for item in wanted]
+        period = TelemetryRaw.observed_at.between(min(times), max(times))
         with self.session_factory.begin() as session:
-            known = {
-                tuple(row)
-                for row in session.execute(
-                    select(*columns).where(
-                        TelemetryRaw.source == source,
-                        TelemetryRaw.tag.in_({key[0] for key in unique}),
-                        TelemetryRaw.observed_at.between(min(times), max(times)),
-                    )
+            latest: dict[tuple[str, datetime], tuple[str, str, str]] = {}
+            for row in session.execute(
+                select(
+                    TelemetryRaw.tag,
+                    TelemetryRaw.observed_at,
+                    TelemetryRaw.raw_value,
+                    TelemetryRaw.raw_quality,
+                    TelemetryRaw.unit,
                 )
-            }
-            for key, item in unique.items():
-                if key in known:
+                .where(
+                    TelemetryRaw.source == source,
+                    TelemetryRaw.tag.in_({item.tag for item in wanted}),
+                    period,
+                )
+                .order_by(TelemetryRaw.id)
+            ):
+                latest[row[0], row[1]] = tuple(row[2:])
+            versions: dict[tuple[str, datetime], list[RawReading]] = {}
+            for item in wanted:
+                versions.setdefault((item.tag, item.observed_at), []).append(item)
+            for key, items in versions.items():
+                current = latest.get(key)
+                if _content(items[-1]) == current:
                     continue
-                name = fields_by_tag[item.tag]
-                session.add(
-                    TelemetryRaw(
-                        field=name,
-                        tag=item.tag,
-                        observed_at=item.observed_at,
-                        received_at=received_at,
-                        value=item.value,
-                        raw_value=item.raw_value,
-                        raw_quality=item.raw_quality,
-                        unit=item.unit,
-                        source=source,
+                for item in items:
+                    if _content(item) == current:
+                        continue
+                    current = _content(item)
+                    session.add(
+                        TelemetryRaw(
+                            field=fields_by_tag[item.tag],
+                            tag=item.tag,
+                            observed_at=item.observed_at,
+                            received_at=received_at,
+                            value=item.value,
+                            raw_value=item.raw_value,
+                            raw_quality=item.raw_quality,
+                            unit=item.unit,
+                            source=source,
+                        )
                     )
+            session.flush()
+            judged = exists().where(
+                TelemetryClean.field == TelemetryRaw.field,
+                TelemetryClean.observed_at == TelemetryRaw.observed_at,
+                TelemetryClean.raw_id >= TelemetryRaw.id,
+            )
+            waiting: dict[str, list[datetime]] = {}
+            for name, moment in session.execute(
+                select(TelemetryRaw.field, TelemetryRaw.observed_at)
+                .distinct()
+                .where(
+                    period,
+                    TelemetryRaw.field.in_({fields_by_tag[item.tag] for item in wanted}),
+                    ~judged,
                 )
-                added.setdefault(name, []).append(item.observed_at)
-        return added
+            ):
+                waiting.setdefault(name, []).append(moment)
+        return waiting
+
+    def collected_source(self) -> str | None:
+        """Where the collected readings in this database come from."""
+
+        with self.session_factory() as session:
+            return session.scalar(select(TelemetryRaw.source).limit(1))
+
+    def last_observed(self, name: str) -> datetime | None:
+        with self.session_factory() as session:
+            return session.scalar(
+                select(func.max(TelemetryRaw.observed_at)).where(TelemetryRaw.field == name)
+            )
 
     def rebuild(self, name: str, start: datetime, end: datetime, now: datetime) -> None:
         """Re-judge readings in ``[start, end]`` and the hours they touch."""
@@ -103,6 +141,8 @@ class TelemetryStore:
                     TelemetryRaw.received_at,
                     TelemetryRaw.value,
                     TelemetryRaw.raw_quality,
+                    TelemetryRaw.unit,
+                    TelemetryRaw.source,
                 )
                 .where(
                     TelemetryRaw.field == name,
@@ -117,7 +157,8 @@ class TelemetryStore:
             ]
             self._save_clean(session, name, first, last, cleaned)
             session.flush()
-            self._rebuild_hours(session, name, first, last, now)
+            if rows:
+                self._rebuild_hours(session, name, first, last, now, rows[-1].source)
 
     @staticmethod
     def _save_clean(session, name, first, last, cleaned) -> None:
@@ -137,19 +178,19 @@ class TelemetryStore:
             if row is None:
                 row = TelemetryClean(field=name, observed_at=item.observed_at)
                 session.add(row)
-            row.received_at = item.received_at
+            row.known_at = item.known_at
             row.value = item.value
             row.status = item.status
             row.flags = json.dumps(item.flags)
             row.raw_id = item.raw_id
 
-    def _rebuild_hours(self, session, name, first, last, now) -> None:
+    def _rebuild_hours(self, session, name, first, last, now, source) -> None:
         max_gap = timedelta(minutes=self.config.TELEMETRY_MAX_GAP_MINUTES)
         normal_gap = timedelta(seconds=2 * self.config.SCADA_API_POLL_SECONDS)
         rows = session.execute(
             select(
                 TelemetryClean.observed_at,
-                TelemetryClean.received_at,
+                TelemetryClean.known_at,
                 TelemetryClean.value,
                 TelemetryClean.status,
             )
@@ -162,7 +203,7 @@ class TelemetryStore:
             .order_by(TelemetryClean.observed_at)
         ).all()
         points = [
-            CleanPoint(row.observed_at, row.received_at, row.value, row.status) for row in rows
+            CleanPoint(row.observed_at, row.known_at, row.value, row.status) for row in rows
         ]
         hours = {
             row.hour_start: row
@@ -184,7 +225,7 @@ class TelemetryStore:
                 minimum_coverage=self.config.SCADA_MIN_HOURLY_COVERAGE,
             )
             existing = hours.get(hour)
-            if existing is not None and existing.source != LIVE_SOURCE and mean.value is None:
+            if existing is not None and existing.source not in COLLECTED_SOURCES and mean.value is None:
                 continue  # a partial live hour must not erase a complete imported one
             if existing is None:
                 if mean.sample_count == 0 and mean.coverage == 0:
@@ -196,7 +237,7 @@ class TelemetryStore:
             existing.filled_minutes = mean.filled_minutes
             existing.sample_count = mean.sample_count
             existing.status = mean.status
-            existing.source = LIVE_SOURCE
+            existing.source = source
             existing.available_at = mean.available_at
 
     def _point(self, row) -> RawPoint:
@@ -206,7 +247,7 @@ class TelemetryStore:
             if text in self.good_quality
             else "bad" if text in self.bad_quality else "uncertain"
         )
-        return RawPoint(row.observed_at, row.received_at, row.value, quality, row.id)
+        return RawPoint(row.observed_at, row.received_at, row.value, quality, row.id, row.unit)
 
     def import_hours(
         self,
@@ -230,7 +271,7 @@ class TelemetryStore:
                 if hour != hour_floor(hour) or not rule.minimum <= value <= rule.maximum:
                     continue
                 row = existing.get(hour)
-                if row is not None and row.source == LIVE_SOURCE and row.value is not None:
+                if row is not None and row.source in COLLECTED_SOURCES and row.value is not None:
                     continue
                 if row is None:
                     row = TelemetryHourly(field=name, hour_start=hour)
@@ -324,6 +365,10 @@ class TelemetryStore:
                 row.searched_through = searched_through
             if rescanned_at is not None:
                 row.last_rescan_at = rescanned_at
+
+
+def _content(item: RawReading) -> tuple[str, str, str]:
+    return item.raw_value, item.raw_quality, item.unit
 
 
 def _names(text: str) -> set[str]:

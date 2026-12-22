@@ -28,12 +28,13 @@ class RawPoint:
     value: float | None
     quality: str  # "good", "uncertain" or "bad"
     raw_id: int = 0
+    unit: str | None = None  # None skips the unit check
 
 
 @dataclass
 class CleanPoint:
     observed_at: datetime
-    received_at: datetime
+    known_at: datetime
     value: float | None
     status: str
     raw_id: int = 0
@@ -42,6 +43,17 @@ class CleanPoint:
     @property
     def usable(self) -> bool:
         return self.status in USABLE and self.value is not None
+
+
+# Multipliers and offsets into WGDSS units.
+_UNITS = {
+    "MW": {"mw": (1, 0), "megawatt": (1, 0), "megawatts": (1, 0), "kw": (0.001, 0), "gw": (1000, 0)},
+    "C": {
+        "c": (1, 0), "degc": (1, 0), "deg c": (1, 0), "\u00b0c": (1, 0), "celsius": (1, 0),
+        "f": (5 / 9, -160 / 9), "degf": (5 / 9, -160 / 9), "deg f": (5 / 9, -160 / 9),
+        "\u00b0f": (5 / 9, -160 / 9),
+    },
+}
 
 
 def clean_series(points: list[RawPoint], rule: CleaningRule) -> list[CleanPoint]:
@@ -63,7 +75,7 @@ def clean_series(points: list[RawPoint], rule: CleaningRule) -> list[CleanPoint]
 def _basic_checks(point: RawPoint, rule: CleaningRule) -> CleanPoint:
     clean = CleanPoint(
         observed_at=point.observed_at,
-        received_at=point.received_at,
+        known_at=point.received_at,
         value=point.value,
         status=GOOD if point.quality == "good" else UNCERTAIN,
         raw_id=point.raw_id,
@@ -71,11 +83,23 @@ def _basic_checks(point: RawPoint, rule: CleaningRule) -> CleanPoint:
     if point.quality == "uncertain":
         clean.flags.append("source_quality_uncertain")
     problem = None
-    if point.value is None:
+    unit = (point.unit or "").strip().lower()
+    if point.unit is not None and not unit:
+        clean.flags.append("unit_not_supplied")
+    if unit and clean.value is not None:
+        scale, offset = _UNITS[rule.unit].get(unit, (None, 0))
+        if scale is None:
+            problem = "unit_not_recognised"
+        elif (scale, offset) != (1, 0):
+            clean.value = clean.value * scale + offset
+            clean.flags.append("unit_converted")
+    if problem:
+        pass
+    elif clean.value is None:
         problem = "no_value"
     elif point.quality == "bad":
         problem = "source_quality_bad"
-    elif not rule.minimum <= point.value <= rule.maximum:
+    elif not rule.minimum <= clean.value <= rule.maximum:
         problem = "out_of_range"
     elif point.observed_at > point.received_at + FUTURE_TOLERANCE:
         problem = "timestamp_in_future"
@@ -105,6 +129,7 @@ def _check_jumps(points: list[CleanPoint], rule: CleaningRule) -> None:
             point.status = SUSPECT
             point.flags.append("unconfirmed_jump")
             continue
+        point.known_at = max(point.known_at, following.known_at)
         continues = (following.value - point.value) * (point.value - previous.value) > 0
         if not far(point, following) or (continues and far(previous, following)):
             # A trip or load loss is real news, so a sustained change is kept.
@@ -118,12 +143,21 @@ def _check_jumps(points: list[CleanPoint], rule: CleaningRule) -> None:
 def _check_stuck(points: list[CleanPoint], limit: timedelta) -> None:
     start = 0
     for index in range(1, len(points) + 1):
-        if index < len(points) and points[index].value == points[start].value:
+        if (
+            index < len(points)
+            and points[index].value == points[start].value
+            # Silence in between proves nothing about the sensor.
+            and points[index].observed_at - points[index - 1].observed_at <= JUMP_MEMORY
+        ):
             continue
         run = points[start:index]
         if run[-1].observed_at - run[0].observed_at >= limit:
             # The first reading was genuine; everything after it is a repeat.
+            proven_at = next(
+                item.known_at for item in run if item.observed_at - run[0].observed_at >= limit
+            )
             for point in run[1:]:
+                point.known_at = max(point.known_at, proven_at)
                 point.status = REJECTED
                 point.flags.append("stuck")
         start = index
@@ -174,6 +208,12 @@ def hourly_mean(
         used.extend((left, right))
     coverage = covered / 3600
     complete = coverage >= minimum_coverage
+    # Rejections shape the mean too, so their timing counts as well.
+    known = [
+        item.known_at
+        for item in points
+        if used and used[0].observed_at <= item.observed_at <= used[-1].observed_at
+    ]
     uncertain = any(item.status == UNCERTAIN for item in used)
     return HourlyMean(
         hour_start=hour_start,
@@ -182,5 +222,5 @@ def hourly_mean(
         filled_minutes=round(filled / 60, 2),
         sample_count=sum(hour_start <= item.observed_at < hour_end for item in usable),
         status="INCOMPLETE" if not complete else (UNCERTAIN if uncertain else GOOD),
-        available_at=max([hour_end, *(item.received_at for item in used)]),
+        available_at=max([hour_end, *known]),
     )

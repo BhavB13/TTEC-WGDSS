@@ -14,9 +14,10 @@ from collections.abc import Callable
 from dataclasses import dataclass, fields
 from datetime import datetime, timedelta
 
-from fastapi import FastAPI, Header, HTTPException, Query
+from fastapi import FastAPI, Header, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict
 
+from app.telemetry.client import SIMULATOR_HEADER
 from app.telemetry.clock import hour_floor, to_local, to_utc_naive, utc_now
 from app.telemetry.fields import AVAILABLE, DEMAND, ONLINE, SPIN, TEMPERATURE, tag_map
 
@@ -161,10 +162,13 @@ def create_app(simulator: ScadaSimulator, token: str, page_size: int = 5000) -> 
         tags: str,
         start: datetime,
         end: datetime,
+        response: Response,
         cursor: int = Query(default=0, ge=0),
         authorization: str | None = Header(default=None),
     ) -> dict[str, object]:
         authorise(authorization)
+        # Lets WGDSS label everything it collects from here as simulated.
+        response.headers[SIMULATOR_HEADER] = "true"
         if simulator.faults.offline:
             raise HTTPException(503, "Simulated outage")
         rows = simulator.readings(tags.split(","), to_utc_naive(start), to_utc_naive(end))

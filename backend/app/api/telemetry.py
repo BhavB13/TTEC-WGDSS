@@ -44,6 +44,7 @@ class CollectorStatus(BaseModel):
 
 class TelemetryStatus(BaseModel):
     state: str
+    simulated: bool
     reason: str
     as_of: datetime
     fields: list[FieldStatus]
@@ -65,6 +66,7 @@ def _status() -> TelemetryStatus:
     counts, tags, health = store.counts(), tag_map(), collector_health()
     return TelemetryStatus(
         state=current.state,
+        simulated=current.simulated,
         reason=current.reason,
         as_of=to_local(now),
         fields=[

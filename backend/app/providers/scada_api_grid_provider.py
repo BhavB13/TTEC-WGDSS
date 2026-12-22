@@ -49,6 +49,7 @@ class ScadaApiGridProvider(GridProvider):
             spinning_reserve_source="GSYS SYSTEM_CORRECTED_SPIN_TOTAL",
             grid_status="OBSERVED" if quality is TelemetryQuality.GOOD else "OBSERVED WITH WARNING",
             demand_period=to_local(oldest).strftime("%Y-%m-%d %H:%M AST"),
-            source_provider="ScadaApiGridProvider",
+            # The dashboard treats every "Mock" source as a simulation.
+            source_provider="MockScadaApiSimulator" if current.simulated else "ScadaApiGridProvider",
             quality_status=quality,
         )

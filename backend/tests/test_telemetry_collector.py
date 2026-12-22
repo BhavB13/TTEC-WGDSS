@@ -1,12 +1,17 @@
+import asyncio
 import socket
 import threading
 import time
+from dataclasses import replace
 from datetime import datetime, timedelta
 
 import pytest
 import uvicorn
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from pydantic import ValidationError
 
 from app.core.config import Settings
 from app.models import Base
@@ -52,8 +57,10 @@ class DirectSource:
 
 
 class System:
-    def __init__(self, tmp_path, **values):
-        engine = create_engine(f"sqlite:///{(tmp_path / 't.db').as_posix()}")
+    def __init__(self, **values):
+        engine = create_engine(
+            "sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False}
+        )
         Base.metadata.create_all(engine)
         self.sessions = sessionmaker(bind=engine, expire_on_commit=False)
         self.config = Settings(
@@ -83,8 +90,8 @@ class System:
 
 
 @pytest.fixture
-def system(tmp_path):
-    return System(tmp_path)
+def system():
+    return System()
 
 
 def test_first_run_backfills_and_goes_live(system):
@@ -163,6 +170,13 @@ def test_delayed_feed_is_labelled_delayed(system):
     state = system.state()
     assert state.state is DataState.DELAYED
     assert "Late readings" in state.reason
+    # Always late must not mean ever later.
+    ages = set()
+    for _ in range(12):
+        system.poll()
+        ages.add(system.state().fields[DEMAND].age_seconds)
+    assert ages <= {420, 480}
+    assert system.state().state is DataState.DELAYED
 
 
 def test_spike_is_held_back_then_rejected_but_kept_raw(system):
@@ -172,6 +186,10 @@ def test_spike_is_held_back_then_rejected_but_kept_raw(system):
     demand = system.state().fields[DEMAND]
     assert demand.value > 900
     assert demand.held_back == ("unconfirmed_jump",)
+    # The old value is still shown, but never as a current one.
+    assert system.state().state is DataState.DELAYED
+    status = asyncio.run(ScadaApiGridProvider(system.store, system.clock).get_grid_status())
+    assert status.quality_status == "STALE"
     system.poll()
     assert system.state().fields[DEMAND].held_back == ()
     spike = (TelemetryClean.field == DEMAND, TelemetryClean.status == "REJECTED")
@@ -211,6 +229,46 @@ def test_import_never_replaces_live_hours(system):
     written = system.store.import_hours(DEMAND, {hour: 1.0, hour - timedelta(days=9): 1111.0}, "csv")
     assert written == 1
     assert system.store.hourly(DEMAND, hour, START)[0].value == live
+
+
+def test_crash_between_saving_and_judging_loses_nothing(system, monkeypatch):
+    def crash(*_):
+        raise RuntimeError("power cut")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(system.store, "rebuild", crash)
+        assert not system.collector.collect_once().ok
+    assert system.count(TelemetryRaw) == 5 * 361
+    assert system.count(TelemetryClean) == 0
+    assert system.new_collector().collect_once().ok
+    assert system.count(TelemetryRaw) == 5 * 361
+    assert system.store.missing_hours(DEMAND, START - timedelta(hours=6), START) == []
+
+
+def test_source_may_revise_a_reading_back_to_its_first_value(system):
+    tag = tag_map()[DEMAND]
+    for value in (1000.0, 1000.0, 1100.0, 1000.0):
+        reading = RawReading(tag, START, value, str(value), "Good", "MW")
+        waiting = system.store.add_raw([reading], {tag: DEMAND}, START)
+        if waiting:
+            system.store.rebuild(DEMAND, START, START, START)
+    assert system.count(TelemetryRaw) == 3
+    assert [row.value for row in system.store.readings(DEMAND, START, START)] == [1000.0]
+
+
+@pytest.mark.parametrize("name", ["SCADA_API_CHUNK_HOURS", "SCADA_API_POLL_SECONDS"])
+def test_settings_that_would_stall_collection_are_refused(name):
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, **{name: 0})
+
+
+def test_simulated_and_real_readings_never_mix(system):
+    system.collector.collect_once()
+    assert system.state().simulated is False
+    real = system.source.fetch
+    system.source.fetch = lambda *args: replace(real(*args), simulated=True)
+    assert not system.poll().ok
+    assert "separate database" in system.collector.health.last_error
 
 
 @pytest.mark.asyncio
@@ -254,6 +312,9 @@ def test_whole_path_over_real_http(system):
         assert TelemetryCollector(client, system.store, good, system.clock).collect_once().ok
         assert system.count(TelemetryRaw) == 5 * 361
         assert system.state().state is DataState.LIVE
+        assert system.state().simulated is True
+        status = asyncio.run(ScadaApiGridProvider(system.store, system.clock).get_grid_status())
+        assert "Mock" in status.source_provider
         wrong = Settings(_env_file=None, SCADA_API_TOKEN="wrong", **values)
         with pytest.raises(ScadaApiError, match="HTTP 401"):
             ScadaApiClient(wrong).fetch([tag_map()[DEMAND]], START, START)
