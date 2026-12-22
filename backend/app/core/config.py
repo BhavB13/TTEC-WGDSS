@@ -23,6 +23,11 @@ class Settings(BaseSettings):
     OPEN_METEO_SINGLE_RUNS_URL: str = (
         "https://single-runs-api.open-meteo.com/v1/forecast"
     )
+    OPEN_METEO_PREVIOUS_RUNS_URL: str = (
+        "https://previous-runs-api.open-meteo.com/v1/forecast"
+    )
+    # Set together with the customer-* addresses once T&TEC has a paid plan.
+    OPEN_METEO_API_KEY: str = ""
     REPLAY_WEATHER_MODELS: str = "ecmwf_ifs025,gfs_global,icon_global"
     REPLAY_WEATHER_RUN_AVAILABILITY_LAG_HOURS: int = 6
     REPLAY_WEATHER_CACHE_TTL_SECONDS: int = 21600
@@ -126,6 +131,8 @@ class Settings(BaseSettings):
     # Longer holes are asked for again at this interval.
     SCADA_API_RESCAN_MINUTES: int = Field(30, ge=1)
     TELEMETRY_RULES_JSON: str = ""
+    FORECAST_MODEL_DIR: str = "var/forecast"
+    FORECAST_RETRAIN_DAYS: int = Field(7, ge=1)
     # Readings further apart than this are never joined up.
     TELEMETRY_MAX_GAP_MINUTES: int = Field(10, ge=1)
     TELEMETRY_LIVE_MAX_AGE_SECONDS: int = Field(180, ge=1)

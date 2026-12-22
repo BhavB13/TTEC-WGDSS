@@ -386,7 +386,8 @@ hash before joblib deserialization and fails closed on mismatch.
 
 WGDSS can collect live readings from a read-only SCADA API export. It is off
 until T&TEC supplies the address and credentials. See
-[docs/LiveScadaApi.md](docs/LiveScadaApi.md).
+[docs/LiveScadaApi.md](docs/LiveScadaApi.md). The demand forecast is described in
+[docs/DemandForecast.md](docs/DemandForecast.md).
 
 ### Frontend
 

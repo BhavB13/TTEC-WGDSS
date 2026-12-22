@@ -1,0 +1,199 @@
+"""Trained models on disk, with one-step rollback.
+
+A model is a ``.npz`` of plain numbers plus a ``.json`` description holding its
+checksum. Loading never runs stored code.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import os
+import re
+from datetime import datetime
+from pathlib import Path
+
+import numpy as np
+
+from app.core.config import settings
+from app.forecasting.model import GapModel, Uncertainty
+from app.forecasting.training import Bundle, GapFit
+
+FORMAT = 1
+VERSION_FORMAT = "%Y%m%dT%H%M%SZ"
+_VERSION = re.compile(r"[A-Za-z0-9._-]{1,64}")
+
+
+class NoModel(RuntimeError):
+    pass
+
+
+class ModelRegistry:
+    def __init__(self, directory: str | Path | None = None) -> None:
+        self.directory = Path(directory or settings.FORECAST_MODEL_DIR)
+        self._loaded: dict[str, Bundle] = {}
+
+    def save(self, bundle: Bundle) -> None:
+        self._name(bundle.version)
+        self.directory.mkdir(parents=True, exist_ok=True)
+        arrays: dict[str, np.ndarray] = {}
+        fits = []
+        for (variant, gap), fit in bundle.fits.items():
+            key = f"{variant}.{gap}"
+            arrays[f"{key}.spread"] = fit.uncertainty.spread
+            arrays[f"{key}.quantiles"] = fit.uncertainty.quantiles
+            if fit.model is not None:
+                arrays.update({f"{key}.{name}": v for name, v in fit.model.arrays().items()})
+            fits.append(
+                {
+                    "variant": variant,
+                    "gap": gap,
+                    "method": fit.method,
+                    "carry": fit.carry,
+                    "metrics": fit.metrics,
+                }
+            )
+        buffer = io.BytesIO()
+        np.savez_compressed(buffer, **arrays)
+        data = buffer.getvalue()
+        _write(self.directory / f"{bundle.version}.npz", data)
+        description = {
+            "format": FORMAT,
+            "version": bundle.version,
+            "sha256": hashlib.sha256(data).hexdigest(),
+            "trained_from": bundle.trained_from.isoformat(),
+            "trained_through": bundle.trained_through.isoformat(),
+            "weights": bundle.weights,
+            "notes": bundle.notes,
+            "fits": fits,
+        }
+        _write(
+            self.directory / f"{bundle.version}.json",
+            json.dumps(description, indent=1).encode(),
+        )
+
+    def load(self, version: str) -> Bundle:
+        """Read a model from disk and check it."""
+
+        name = self._name(version)
+        try:
+            description = json.loads((self.directory / f"{name}.json").read_text("utf-8"))
+            data = (self.directory / f"{name}.npz").read_bytes()
+        except FileNotFoundError:
+            raise NoModel(f"Forecast model {name} is missing") from None
+        if description["format"] != FORMAT:
+            raise NoModel(f"Forecast model {name} was made by another WGDSS version")
+        if hashlib.sha256(data).hexdigest() != description["sha256"]:
+            raise NoModel(f"Forecast model {name} is damaged")
+        fits = {}
+        with np.load(io.BytesIO(data), allow_pickle=False) as arrays:
+            for item in description["fits"]:
+                key = f"{item['variant']}.{item['gap']}"
+                model = (
+                    GapModel(
+                        **{
+                            field: arrays[f"{key}.{field}"]
+                            for field in GapModel.__dataclass_fields__
+                        }
+                    )
+                    if f"{key}.coefficients" in arrays
+                    else None
+                )
+                fits[item["variant"], item["gap"]] = GapFit(
+                    method=item["method"],
+                    carry=item["carry"],
+                    uncertainty=Uncertainty(arrays[f"{key}.spread"], arrays[f"{key}.quantiles"]),
+                    model=model,
+                    metrics=item["metrics"],
+                )
+        return Bundle(
+            version=description["version"],
+            trained_from=datetime.fromisoformat(description["trained_from"]),
+            trained_through=datetime.fromisoformat(description["trained_through"]),
+            weights=description["weights"],
+            fits=fits,
+            notes=description["notes"],
+        )
+
+    def activate(self, version: str) -> None:
+        self.load(version)  # refuse to activate something unusable
+        current = self._pointer()
+        if current.get("active") == version:
+            return
+        self._point(version, current.get("active"))
+
+    def rollback(self) -> str:
+        current = self._pointer()
+        previous = current.get("previous")
+        if not previous:
+            raise NoModel("There is no earlier forecast model to return to")
+        self.load(previous)
+        self._point(previous, current["active"])
+        return previous
+
+    def active(self) -> Bundle:
+        version = self._pointer().get("active")
+        if not version:
+            raise NoModel("No forecast model has been trained yet")
+        return self.get(version)
+
+    def get(self, version: str) -> Bundle:
+        """Like ``load``, but keeps the last few models in memory."""
+
+        if version not in self._loaded:
+            bundle = self.load(version)
+            self._loaded = {**dict(list(self._loaded.items())[-2:]), version: bundle}
+        return self._loaded[version]
+
+    def versions(self) -> list[str]:
+        return sorted(
+            path.stem for path in self.directory.glob("*.json") if path.name != "active.json"
+        )
+
+    def newest(self) -> datetime | None:
+        """When a model was last trained, whether or not it was promoted."""
+
+        stamps = []
+        for version in self.versions():
+            try:
+                stamps.append(datetime.strptime(version, VERSION_FORMAT))
+            except ValueError:
+                continue
+        return max(stamps, default=None)
+
+    def prune(self, keep: int = 6) -> None:
+        """Delete old models, never the active or previous one."""
+
+        pointer = self._pointer()
+        protected = {pointer.get("active"), pointer.get("previous")}
+        for version in self.versions()[:-keep]:
+            if version not in protected:
+                for suffix in (".json", ".npz"):
+                    (self.directory / (version + suffix)).unlink(missing_ok=True)
+
+    def _pointer(self) -> dict[str, str | None]:
+        try:
+            return json.loads((self.directory / "active.json").read_text("utf-8"))
+        except FileNotFoundError:
+            return {}
+
+    def _point(self, active: str, previous: str | None) -> None:
+        _write(
+            self.directory / "active.json",
+            json.dumps({"active": active, "previous": previous}).encode(),
+        )
+
+    @staticmethod
+    def _name(version: str) -> str:
+        if not _VERSION.fullmatch(version):
+            raise NoModel("Invalid forecast model name")
+        return version
+
+
+def _write(path: Path, data: bytes) -> None:
+    """Replace the file in one step, so a crash cannot leave half a model."""
+
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_bytes(data)
+    os.replace(temporary, path)

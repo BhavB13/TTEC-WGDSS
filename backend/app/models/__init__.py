@@ -3,6 +3,7 @@ from app.models.calibration import CalibrationImportRun, CalibrationScenarioProf
 from app.models.demand_forecast import DemandForecastResult, ForecastTrainingRow
 from app.models.demo_replay import DemoObservation, DemoReplayState
 from app.models.forecast import Forecast
+from app.models.forecasting import LoadForecastPoint, LoadForecastRun, PointWeather
 from app.models.generation import Generation
 from app.models.grid_data import GridData
 from app.models.historical_analysis import HistoricalAnalysis
@@ -35,6 +36,9 @@ __all__ = [
     "Generation",
     "GridData",
     "HistoricalAnalysis",
+    "LoadForecastPoint",
+    "LoadForecastRun",
+    "PointWeather",
     "ScadaTemperatureSample",
     "ScadaArchiveImportRun",
     "ScadaImportRun",

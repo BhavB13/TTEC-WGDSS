@@ -145,7 +145,9 @@ point weights to all supported regional weather fields.
 ## 10. Live SCADA API
 
 The `SCADA_API_*` and `TELEMETRY_*` settings are described in
-[LiveScadaApi.md](LiveScadaApi.md). Collection is off by default.
+[LiveScadaApi.md](LiveScadaApi.md). Collection is off by default. The forecast
+settings (`FORECAST_MODEL_DIR`, `FORECAST_RETRAIN_DAYS`, `OPEN_METEO_API_KEY`) are
+explained in [DemandForecast.md](DemandForecast.md).
 
 ## 11. SCADA Quality and Alignment
 

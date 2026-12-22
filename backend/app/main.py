@@ -21,6 +21,7 @@ from app.database.init_db import initialize_database
 from app.services.calibration_import_service import CalibrationImportService
 from app.services.demo_replay_service import DemoReplayService
 from app.services.frozen_snapshot_model_service import FrozenSnapshotModelService
+from app.forecasting.runner import start_forecasting
 from app.telemetry.collector import start_collector
 
 configure_logging()
@@ -56,12 +57,13 @@ async def lifespan(app: FastAPI):
             )
         except Exception:  # pragma: no cover - startup resilience
             logger.exception("Frozen demand artifact preload skipped")
-    collector_task = start_collector()
+    tasks = [task for task in (start_collector(), start_forecasting()) if task is not None]
     yield
-    if collector_task is not None:
-        collector_task.cancel()
+    for task in tasks:
+        task.cancel()
+    for task in tasks:
         with suppress(asyncio.CancelledError):
-            await collector_task
+            await task
     logger.info("Shutting down %s", settings.APP_NAME)
 
 

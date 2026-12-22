@@ -68,6 +68,7 @@ tmp/
 backend/var/live_scada_sessions/
 backend/var/live_scada_uploads/
 backend/var/scada_batch/
+backend/var/forecast/
 
 # Transient pytest temp dirs from delegated agent runs
 .codex-pytest-*/
