@@ -47,6 +47,9 @@ class ModelStatusService:
         except SQLAlchemyError:
             return None
 
+        if not rows:
+            return None
+
         latest_by_horizon: dict[int, DemandForecastResult] = {}
         newest_generated_at = max(_as_utc(row.generated_at) for row in rows)
         for row in rows:
