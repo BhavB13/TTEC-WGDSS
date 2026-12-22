@@ -185,6 +185,48 @@ describe("Dashboard", () => {
     expect(screen.getByText(/Source \/ hour alignment:/i)).toBeInTheDocument();
   });
 
+  it("keeps an operator what-if through refreshes until the grid evidence moves", async () => {
+    const plan = dashboardFixture.capacity_plan!;
+    const snapshotWith = (id: string, issueTime: string) => ({
+      ...replayDashboardFixture,
+      snapshot_id: id,
+      capacity_plan: { ...plan, snapshot_id: id, issue_time: issueTime },
+    });
+    const first = "2026-06-27T12:00:00-04:00";
+    getDashboardSnapshot.mockResolvedValue(snapshotWith("first", first));
+    evaluateCapacityPlan.mockResolvedValue({
+      ...plan,
+      issue_time: first,
+      action_source: "OPERATOR_WHAT_IF",
+      evaluated_actions: [{ ...plan.evaluated_actions[0], count: 1 }],
+    });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      render(<Dashboard />);
+      await user.click(await screen.findByRole("tab", { name: "Operational Guidance" }));
+      await user.click(screen.getByRole("button", { name: "Remove one Small fast-start set" }));
+      await user.click(screen.getByRole("button", { name: "Evaluate Selection" }));
+      expect(await screen.findByText("OPERATOR WHAT IF")).toBeInTheDocument();
+
+      getDashboardSnapshot.mockResolvedValue(snapshotWith("second", first));
+      const callsBefore = getDashboardSnapshot.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(11_000);
+      expect(getDashboardSnapshot.mock.calls.length).toBeGreaterThan(callsBefore);
+      expect(screen.getByText("OPERATOR WHAT IF")).toBeInTheDocument();
+
+      getDashboardSnapshot.mockResolvedValue(
+        snapshotWith("third", "2026-06-27T13:00:00-04:00"),
+      );
+      await vi.advanceTimersByTimeAsync(6_000);
+      await waitFor(() =>
+        expect(screen.queryByText("OPERATOR WHAT IF")).not.toBeInTheDocument(),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("seeks a June day through the simulated-live forecast path", async () => {
     const latestFixture = {
       ...replayDashboardFixture,

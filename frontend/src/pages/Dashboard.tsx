@@ -189,7 +189,9 @@ function DashboardContent() {
           return;
         }
         setSnapshot(data);
-        setCapacityPlan(data.capacity_plan ?? null);
+        setCapacityPlan((current) =>
+          resolveRefreshedPlan(current, data.capacity_plan ?? null),
+        );
         setCapacityPlanError("");
         setRefreshError("");
         setState("ready");
@@ -1799,6 +1801,26 @@ function formatCapacityRisk(
     return "Unavailable";
   }
   return `${probability.capacity_risk_percent.toFixed(1)}%`;
+}
+
+// Background refreshes rebuild the plan with a new snapshot id even when the
+// grid evidence has not moved. Keep the plan on screen in that case, so an
+// operator's selection or what-if result is not overwritten. Any change in the
+// issue time, TRA, or baseline risk makes it outdated and restores the system plan.
+function resolveRefreshedPlan(
+  current: CapacityPlan | null,
+  next: CapacityPlan | null,
+): CapacityPlan | null {
+  const sameEvidence =
+    current != null &&
+    next != null &&
+    current.issue_time != null &&
+    current.issue_time === next.issue_time &&
+    current.status === next.status &&
+    current.current_tra_mw === next.current_tra_mw &&
+    current.current_tra_quality_status === next.current_tra_quality_status &&
+    current.baseline_peak_risk_percent === next.baseline_peak_risk_percent;
+  return sameEvidence ? current : next;
 }
 
 function formatEnumLabel(value: string): string {
