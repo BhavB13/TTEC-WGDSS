@@ -63,8 +63,15 @@ function Test-Endpoint {
 if (-not (Test-Path $backendPython)) {
     $pythonLauncher = Get-Command "py.exe" -ErrorAction SilentlyContinue
     if ($null -ne $pythonLauncher) {
+        # Python 3.12 is the tested version. A newer Python on the PC must not win by default.
+        $pythonSelector = "-3.12"
+        $installedPythons = (& $pythonLauncher.Source -0) -join "`n"
+        if ($installedPythons -notmatch '3\.12(?!\d)') {
+            Write-Warning "Python 3.12 was not found. Using the newest installed Python 3, which is not a tested version."
+            $pythonSelector = "-3"
+        }
         Invoke-CheckedCommand {
-            & $pythonLauncher.Source -3 -m venv (Join-Path $backendDirectory "venv")
+            & $pythonLauncher.Source $pythonSelector -m venv (Join-Path $backendDirectory "venv")
         } "Unable to create the backend Python virtual environment."
     }
     else {
