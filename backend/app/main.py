@@ -1,6 +1,7 @@
 # app/main.py
 
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
+import asyncio
 import logging
 from time import perf_counter
 from uuid import uuid4
@@ -20,6 +21,7 @@ from app.database.init_db import initialize_database
 from app.services.calibration_import_service import CalibrationImportService
 from app.services.demo_replay_service import DemoReplayService
 from app.services.frozen_snapshot_model_service import FrozenSnapshotModelService
+from app.telemetry.collector import start_collector
 
 configure_logging()
 logger = logging.getLogger(__name__)
@@ -54,7 +56,12 @@ async def lifespan(app: FastAPI):
             )
         except Exception:  # pragma: no cover - startup resilience
             logger.exception("Frozen demand artifact preload skipped")
+    collector_task = start_collector()
     yield
+    if collector_task is not None:
+        collector_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await collector_task
     logger.info("Shutting down %s", settings.APP_NAME)
 
 

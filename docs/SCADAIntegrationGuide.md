@@ -24,7 +24,7 @@ The source code is the primary source of truth.
 | Batch grid provider | Implemented for imported files | `backend/app/providers/batch_scada_grid_provider.py` |
 | Immutable snapshot test | Implemented for files | `backend/app/providers/excel_snapshot_scada_provider.py` |
 | Live SCADA transport | Proposed | No transport exists |
-| Historian provider boundary | Proposed and disabled | `backend/app/providers/historian_grid_provider.py` |
+| Live SCADA API collection | Implemented, not yet connected | `backend/app/telemetry/`, [LiveScadaApi.md](LiveScadaApi.md) |
 | Generator control | Not implemented | Outside WGDSS scope |
 
 The file workflows do not create a continuous SCADA connection.

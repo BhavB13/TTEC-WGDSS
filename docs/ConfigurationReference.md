@@ -105,7 +105,7 @@ point weights to all supported regional weather fields.
 | `CALIBRATION_DATA_ZIP_PATH` | Locate calibration workbooks | Conditional when auto-import is enabled | File path | Blank | `C:\data\calibration.zip` | Operationally sensitive | FastAPI lifespan and calibration importer | Auto-import does not run when blank |
 | `CALIBRATION_AUTO_IMPORT` | Import calibration data at startup | Optional | Boolean | `false` | `true` | No | FastAPI lifespan | Import errors are logged and startup continues |
 | `DATA_STALE_AFTER_SECONDS` | Set the general snapshot stale threshold | Optional | Integer seconds | `5400` | `3600` | No | Dashboard quality logic | Old evidence receives stale status |
-| `GRID_PROVIDER` | Select the grid provider | Optional | `mock`, `batch`, `batch_scada_export`, or `historian` | `mock` | `batch_scada_export` | No | `grid_provider_factory.py` | Unsupported values fail; historian fails closed without transport |
+| `GRID_PROVIDER` | Select the grid provider | Optional | `mock`, `scada_api`, `batch` or `batch_scada_export` | `mock` | `batch_scada_export` | No | `grid_provider_factory.py` | Unsupported values fail; historian fails closed without transport |
 | `GRID_STALE_AFTER_SECONDS` | Set grid telemetry stale threshold | Optional | Integer seconds | `30` | `60` | No | Grid and dashboard quality logic | Old grid evidence is marked stale |
 | `MODEL_FORECAST_STALE_AFTER_SECONDS` | Set forecast stale threshold | Optional | Integer seconds | `7200` | `7200` | No | Model status service | Old forecasts receive stale status |
 | `FORECAST_EXTRA_HOLIDAY_DATES` | Add special forecast dates | Optional | Comma-separated `YYYY-MM-DD` | Blank | `2026-08-31` | No | Calendar feature logic | Invalid entries can be ignored or fail date parsing in the consumer |
@@ -142,24 +142,10 @@ point weights to all supported regional weather fields.
 | `SCADA_BATCH_STATE_PATH` | Store batch watermarks | Conditional for batch worker | File path | `var/scada_batch/state.json` | `D:\wgdss\state.json` | Yes | Batch worker | Missing state starts without prior watermark; write failure stops safe progress |
 | `SCADA_BATCH_FILE_STABLE_SECONDS` | Wait before reading a changed file | Optional | Integer seconds | `60` | `120` | No | Batch worker | Low values can read an incomplete export |
 
-## 10. Future Historian Boundary
+## 10. Live SCADA API
 
-The repository contains a fail-closed provider boundary. It contains no
-approved historian transport.
-
-| Name | Purpose | Requirement | Format | Code default | Example | Sensitive | Reader | Failure behavior |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `HISTORIAN_READ_ONLY_ENABLED` | Permit use of an approved read-only boundary | Confirmation | Boolean | `false` | `false` | No | `HistorianGridProvider` | Provider remains disabled; `true` is not enough to create a transport |
-| `HISTORIAN_ENDPOINT` | Identify an approved endpoint | Conditional after OT approval | URL or approved endpoint text | Blank | `<approved-read-only-endpoint>` | Yes | Historian provider | Blank or unapproved endpoint fails closed |
-| `HISTORIAN_AUTH_MODE` | Select approved authentication | Conditional after OT approval | Approved identifier | Blank | `<approved-auth-mode>` | Security-sensitive | Historian provider | Blank or unsupported mode fails closed |
-| `HISTORIAN_CA_CERT_PATH` | Locate the approved CA certificate | Conditional after OT approval | File path | Blank | `<approved-ca-path>` | Security-sensitive | Historian provider | Certificate validation cannot run |
-| `HISTORIAN_TAG_MAP_JSON` | Map approved tags to canonical fields | Conditional after engineering approval | JSON object text | Blank | `<approved-json>` | Yes | Historian provider | Provider cannot map data |
-| `HISTORIAN_UNITS_JSON` | Define approved source units | Conditional after engineering approval | JSON object text | Blank | `<approved-json>` | Yes | Historian provider | Unit validation cannot run |
-| `HISTORIAN_QUALITY_POLICY` | Select approved quality policy | Conditional after engineering approval | Approved identifier or JSON per future contract | Blank | `<approved-policy>` | Yes | Historian provider | Provider cannot accept source quality |
-| `HISTORIAN_NETWORK_ZONE` | Record the approved network zone | Conditional after OT approval | Text | Blank | `<approved-zone>` | Yes | Historian provider | Provider stays unapproved |
-| `HISTORIAN_STALE_AFTER_SECONDS` | Set historian freshness threshold | Confirmation | Integer seconds | `300` | `300` | No | Historian provider | Old values must be marked stale |
-
-Do not invent these values. Configuration alone cannot enable the provider.
+The `SCADA_API_*` and `TELEMETRY_*` settings are described in
+[LiveScadaApi.md](LiveScadaApi.md). Collection is off by default.
 
 ## 11. SCADA Quality and Alignment
 

@@ -8,9 +8,15 @@ from app.api.live_scada_experiment import router as live_scada_experiment_router
 from app.api.recommendations import router as recommendations_router
 from app.api.replay import router as replay_router
 from app.api.storm import router as storm_router
+from app.api.telemetry import router as telemetry_router
 from app.api.weather import router as weather_router
 
 api_router = APIRouter()
+
+api_router.include_router(
+    telemetry_router,
+    tags=["telemetry"],
+)
 
 api_router.include_router(
     capacity_plan_router,

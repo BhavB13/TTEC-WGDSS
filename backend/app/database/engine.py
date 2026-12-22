@@ -1,4 +1,4 @@
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 
 from app.core.config import settings
 
@@ -27,3 +27,15 @@ engine = create_engine(
     connect_args=_build_connect_args(),
     **_build_engine_options(),
 )
+
+
+if engine.dialect.name == "sqlite":
+
+    @event.listens_for(engine, "connect")
+    def _configure_sqlite(connection, _record) -> None:
+        # The collector writes while screens read. Write-ahead logging lets both
+        # happen at once, and the timeout waits out short write locks.
+        cursor = connection.cursor()
+        cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.execute("PRAGMA busy_timeout=10000")
+        cursor.close()

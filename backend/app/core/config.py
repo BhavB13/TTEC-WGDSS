@@ -89,17 +89,46 @@ class Settings(BaseSettings):
     SCADA_BATCH_STATE_PATH: str = "var/scada_batch/state.json"
     SCADA_BATCH_FILE_STABLE_SECONDS: int = 60
 
-    # Future approved read-only historian boundary. Blank defaults are
-    # intentionally unusable; WGDSS must fail closed until OT approval.
-    HISTORIAN_READ_ONLY_ENABLED: bool = False
-    HISTORIAN_ENDPOINT: str = ""
-    HISTORIAN_AUTH_MODE: str = ""
-    HISTORIAN_CA_CERT_PATH: str = ""
-    HISTORIAN_TAG_MAP_JSON: str = ""
-    HISTORIAN_UNITS_JSON: str = ""
-    HISTORIAN_QUALITY_POLICY: str = ""
-    HISTORIAN_NETWORK_ZONE: str = ""
-    HISTORIAN_STALE_AFTER_SECONDS: int = 300
+    # Live, read-only SCADA API export. Off until T&TEC supplies and approves the
+    # address, credentials and response layout. Names below describe a neutral
+    # JSON layout, not a real AspenTech OSI interface.
+    SCADA_API_ENABLED: bool = False
+    SCADA_API_URL: str = ""
+    SCADA_API_AUTH_MODE: str = "none"  # none, bearer, api_key or basic
+    SCADA_API_TOKEN: str = ""
+    SCADA_API_KEY_HEADER: str = "X-API-Key"
+    SCADA_API_USERNAME: str = ""
+    SCADA_API_PASSWORD: str = ""
+    SCADA_API_CA_CERT_PATH: str = ""
+    SCADA_API_ALLOW_INSECURE_HTTP: bool = False
+    SCADA_API_TIMEOUT_SECONDS: float = 15.0
+    SCADA_API_TIMEZONE: str = "America/Port_of_Spain"
+    SCADA_API_TAG_MAP_JSON: str = ""
+    SCADA_API_PARAM_TAGS: str = "tags"
+    SCADA_API_PARAM_START: str = "start"
+    SCADA_API_PARAM_END: str = "end"
+    SCADA_API_PARAM_CURSOR: str = "cursor"
+    SCADA_API_RECORDS_PATH: str = "readings"
+    SCADA_API_NEXT_CURSOR_PATH: str = "next_cursor"
+    SCADA_API_FIELD_TAG: str = "tag"
+    SCADA_API_FIELD_TIME: str = "timestamp"
+    SCADA_API_FIELD_VALUE: str = "value"
+    SCADA_API_FIELD_QUALITY: str = "quality"
+    SCADA_API_FIELD_UNIT: str = "unit"
+    SCADA_API_GOOD_QUALITY: str = "good"
+    SCADA_API_BAD_QUALITY: str = "bad,invalid,failed"
+    SCADA_API_POLL_SECONDS: int = 60
+    SCADA_API_CHUNK_HOURS: int = 6
+    SCADA_API_MAX_BACKFILL_HOURS: int = 168
+    # Each poll re-reads this much, so slightly late readings are not missed.
+    SCADA_API_OVERLAP_SECONDS: int = 300
+    # Longer holes are asked for again at this interval.
+    SCADA_API_RESCAN_MINUTES: int = 30
+    TELEMETRY_RULES_JSON: str = ""
+    # Readings further apart than this are never joined up.
+    TELEMETRY_MAX_GAP_MINUTES: int = 10
+    TELEMETRY_LIVE_MAX_AGE_SECONDS: int = 180
+    TELEMETRY_DELAYED_MAX_AGE_SECONDS: int = 900
 
     # Historical trend-export policy. These defaults preserve current prototype
     # behavior and are not confirmed T&TEC/OSI production rules.
@@ -143,6 +172,8 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
         case_sensitive=True,
+        # Settings files outlive the settings they were written for.
+        extra="ignore",
     )
 
     @property

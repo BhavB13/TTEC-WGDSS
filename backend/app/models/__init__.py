@@ -14,6 +14,12 @@ from app.models.scada import (
     ScadaImportRun,
     ScadaRawMeasurement,
 )
+from app.models.telemetry import (
+    TelemetryClean,
+    TelemetryCollectorState,
+    TelemetryHourly,
+    TelemetryRaw,
+)
 from app.models.users import User
 from app.models.weather import Weather
 
@@ -36,6 +42,10 @@ __all__ = [
     "ScadaGridSnapshot",
     "ProbabilityResult",
     "Recommendation",
+    "TelemetryClean",
+    "TelemetryCollectorState",
+    "TelemetryHourly",
+    "TelemetryRaw",
     "User",
     "Weather",
 ]

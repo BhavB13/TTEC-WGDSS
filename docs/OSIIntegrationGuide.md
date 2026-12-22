@@ -16,7 +16,7 @@ This guide does not define a production endpoint or credential.
 | OSI source tag registry | Implemented for five export tags; semantics require confirmation |
 | Raw quality retention | Implemented |
 | Interval-aware hourly alignment | Implemented |
-| `HistorianGridProvider` boundary | Proposed and disabled |
+| Live SCADA API client | Implemented, not yet connected; see [LiveScadaApi.md](LiveScadaApi.md) |
 | PI Data Archive connector | Not implemented |
 | PI Asset Framework connector | Not implemented |
 | PI Web API connector | Not implemented |

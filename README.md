@@ -29,7 +29,7 @@ formal tagged baseline. Changes after that tag require a new review and tag.
 | SQLite local database | Implemented | Development and replay use. |
 | PostgreSQL configuration | Partially implemented | Production deployment, backup, and restore are not verified. |
 | Live SCADA connection | Proposed | No live connector is present. |
-| AspenTech OSI or AVEVA PI transport | Proposed | The historian boundary fails closed and has no transport. |
+| Live SCADA API collection | Implemented, not yet connected | Tested against a simulator; needs T&TEC API details. |
 | Authentication and authorization | Not implemented | Do not expose this build to an untrusted network. |
 | TLS, reverse proxy, secret store | Not implemented | Required before production deployment. |
 | Central monitoring and alert routing | Not implemented | Local structured logging exists. |
@@ -58,7 +58,7 @@ FastAPI routers and Pydantic schemas
     |      +--> MockGridProvider demonstration
     |      +--> HistoricalScadaReplayProvider
     |      +--> BatchScadaExportProvider
-    |      +--> HistorianGridProvider disabled boundary
+    |      +--> ScadaApiGridProvider, off until configured
     +--> Frozen forecast model inference and capacity risk
     |
     v
@@ -382,23 +382,11 @@ SCADA_BATCH_FILE_STABLE_SECONDS=60
 Set the frozen artifact hash only after model review. The loader verifies the
 hash before joblib deserialization and fails closed on mismatch.
 
-### Future read-only historian boundary
+### Live SCADA API
 
-```dotenv
-HISTORIAN_READ_ONLY_ENABLED=false
-HISTORIAN_ENDPOINT=
-HISTORIAN_AUTH_MODE=
-HISTORIAN_CA_CERT_PATH=
-HISTORIAN_TAG_MAP_JSON=
-HISTORIAN_UNITS_JSON=
-HISTORIAN_QUALITY_POLICY=
-HISTORIAN_NETWORK_ZONE=
-HISTORIAN_STALE_AFTER_SECONDS=300
-```
-
-Do not enable this boundary until T&TEC Operational Technology (OT),
-cybersecurity, and the OSI owner approve the interface and all mappings. The
-repository does not implement historian transport.
+WGDSS can collect live readings from a read-only SCADA API export. It is off
+until T&TEC supplies the address and credentials. See
+[docs/LiveScadaApi.md](docs/LiveScadaApi.md).
 
 ### Frontend
 

@@ -59,7 +59,7 @@ configuration permission.
 | Source hash and provenance | Implemented for imports and experiments | SCADA services |
 | Duplicate-file protection | Implemented | SCADA import services |
 | Model SHA-256 verification | Optional | Frozen model service |
-| Historian fail-closed boundary | Implemented | `historian_grid_provider.py` |
+| SCADA API: GET only, https, no redirects, fails closed | Implemented | `backend/app/telemetry/client.py` |
 | Upload suffix check | Implemented | Live SCADA experiment API |
 | Upload byte limit | Implemented | Live SCADA experiment API |
 | Random upload staging name | Implemented | Live SCADA experiment API |
