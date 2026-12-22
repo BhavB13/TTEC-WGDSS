@@ -58,9 +58,9 @@ Neighbouring points warm up together, so demand alone cannot separate them well.
 ## Retraining
 
 WGDSS retrains weekly at about 2 am, or as soon as eleven weeks of history exist
-if there is no model. The whole routine is first rehearsed without the newest two
-weeks. The new model takes over only if the rehearsal forecast those weeks at least
-as well as the active model. To train now or go back one
+if there is no model. The whole routine is first rehearsed without the days the active
+model has not seen (up to two weeks). The new model takes over only if the rehearsal
+forecast those days at least as well as the active model. To train now or go back one
 model:
 
 ```

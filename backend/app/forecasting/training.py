@@ -32,6 +32,7 @@ WARM_UP_HOURS = 24 * 21
 MIN_TRAINING_HOURS = 24 * 49
 MIN_IMPROVEMENT = 0.02
 COMPARE_GAPS = (2, 4, 7, 13)
+MIN_COMPARE_DAYS = 6
 
 
 class NotEnoughHistory(RuntimeError):
@@ -276,11 +277,14 @@ def challenge(frame: Frame, active: Bundle, days: int = 14) -> dict[str, object]
 
     The candidate goes through the whole routine, weights and fallback rules
     included, on the data before those days. Each model then predicts as it
-    would in service. If the active model has already seen some of the days the
-    comparison favours it, which is the safe direction.
+    would in service. Days the active model was trained on are left out: it
+    would win them unfairly and never be replaced.
     """
 
-    split = len(frame) - 24 * days
+    split = max(len(frame) - 24 * days, frame.index(active.trained_through))
+    unseen_days = (len(frame) - split) / 24
+    if unseen_days < MIN_COMPARE_DAYS:
+        return {"promote": False, "reason": "Too soon to compare with the active model"}
     earlier = frame.before(split)
     earlier.weights, _ = choose_weights(earlier)
     candidate = train(earlier, "candidate", gaps=COMPARE_GAPS)
@@ -309,7 +313,6 @@ def challenge(frame: Frame, active: Bundle, days: int = 14) -> dict[str, object]
         "promote": new_error <= old_error,
         "challenger_mae": round(new_error, 3),
         "active_mae": round(old_error, 3),
-        "days": days,
-        "active_saw_these_days": active.trained_through > frame.hour(split),
+        "days": round(unseen_days, 1),
         "compared_through": (frame.hour(len(frame) - 1) + HOUR).isoformat(),
     }

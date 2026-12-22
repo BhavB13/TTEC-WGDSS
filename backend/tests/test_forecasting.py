@@ -215,12 +215,18 @@ def test_challenge_trains_the_whole_candidate_on_earlier_days_only(frame, bundle
         return real(earlier, *args, **kwargs)
 
     monkeypatch.setattr(training, "train", spy)
-    result = training.challenge(frame, bundle)
-    assert lengths == [len(frame) - 24 * 14]
-    assert result["active_saw_these_days"] is True
+    week_old = replace(bundle, trained_through=frame.hour(len(frame) - 24 * 7))
+    assert training.challenge(frame, week_old)["days"] == 7
+    old = replace(bundle, trained_through=frame.hour(0))
+    assert training.challenge(frame, old)["days"] == 14
+    # Only days the active model never saw are compared.
+    assert lengths == [len(frame) - 24 * 7, len(frame) - 24 * 14]
+    recent = training.challenge(frame, bundle)
+    assert recent["promote"] is False and "Too soon" in recent["reason"]
 
 
 def test_a_worse_challenger_is_not_promoted(frame, bundle, monkeypatch):
+    bundle = replace(bundle, trained_through=frame.hour(len(frame) - 24 * 7))
     poor = replace(bundle, fits={key: replace(fit, method="usual", carry=0.0)
                                  for key, fit in bundle.fits.items()})
     assert training.challenge(frame, poor)["promote"] is True
@@ -520,7 +526,7 @@ def test_retraining_records_its_evidence(system, frame, monkeypatch, tmp_path):
     assert calls[0][0] == frame.start.date()
     assert all((end - start).days <= 92 for start, end in calls)
     saved = system.registry.load(result["version"])
-    assert saved.notes["comparison"]["active_saw_these_days"] is True
+    assert "Too soon" in saved.notes["comparison"]["reason"]
     assert saved.notes["weights"]["source"] == "hand_set"
     active = system.registry.active().version
     assert active == (result["version"] if result["promoted"] else "20260511T060000Z")
