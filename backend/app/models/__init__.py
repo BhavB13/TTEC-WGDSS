@@ -7,6 +7,7 @@ from app.models.forecasting import LoadForecastPoint, LoadForecastRun, PointWeat
 from app.models.generation import Generation
 from app.models.grid_data import GridData
 from app.models.historical_analysis import HistoricalAnalysis
+from app.models.operations import SavedPlan
 from app.models.probability_results import ProbabilityResult
 from app.models.recommendation import Recommendation
 from app.models.scada import (
@@ -39,6 +40,7 @@ __all__ = [
     "LoadForecastPoint",
     "LoadForecastRun",
     "PointWeather",
+    "SavedPlan",
     "ScadaTemperatureSample",
     "ScadaArchiveImportRun",
     "ScadaImportRun",

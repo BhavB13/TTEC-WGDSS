@@ -51,6 +51,7 @@ class ForecastRunner:
         self.health = ForecastHealth(enabled=True)
         self._next_weather = datetime.min
         self._next_training = datetime.min
+        self._trained_on_simulated: bool | None = None
 
     def update_weather(self) -> None:
         now = self.clock()
@@ -74,7 +75,9 @@ class ForecastRunner:
 
     def training_due(self) -> bool:
         now = self.clock()
-        if now < self._next_training:
+        # Waiting makes sense after a failure, not after the data changed kind.
+        same_kind = self._trained_on_simulated in (None, self.service.simulated)
+        if now < self._next_training and same_kind:
             return False
         newest = self.service.registry.newest()
         try:
@@ -88,6 +91,7 @@ class ForecastRunner:
 
     def train_now(self) -> None:
         self.health.training_now = True
+        self._trained_on_simulated = self.service.simulated
         try:
             result = self.train(
                 self.service.telemetry, self.service.weather, self.service.registry, self.clock()

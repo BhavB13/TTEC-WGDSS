@@ -488,7 +488,7 @@ def test_runner_survives_missing_weather_and_reports_it(system):
     assert "hours behind" in runner.health.forecast_problem
 
 
-def test_training_runs_when_there_is_no_model_and_then_weekly(system, tmp_path):
+def test_training_runs_when_there_is_no_model_and_then_weekly(system, tmp_path, monkeypatch):
     now = [datetime(2026, 5, 11, 15)]
     runner = ForecastRunner(system, lambda: now[0])
     assert not runner.training_due()  # trained the same day
@@ -507,6 +507,8 @@ def test_training_runs_when_there_is_no_model_and_then_weekly(system, tmp_path):
     runner.train_now()
     assert "eleven weeks" in runner.health.training_problem
     assert not runner.training_due()  # does not retry every minute
+    monkeypatch.setattr(ForecastService, "simulated", True)
+    assert runner.training_due()  # the data changed kind, so do not wait
 
 
 def test_retraining_records_its_evidence(system, frame, monkeypatch, tmp_path):

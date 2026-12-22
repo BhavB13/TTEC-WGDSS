@@ -12,6 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.responses import Response
 
+from app.api.live import hub as live_hub
 from app.api.dashboard import router as dashboard_router
 from app.api.storm import router as storm_router
 from app.api.router import api_router
@@ -58,6 +59,7 @@ async def lifespan(app: FastAPI):
         except Exception:  # pragma: no cover - startup resilience
             logger.exception("Frozen demand artifact preload skipped")
     tasks = [task for task in (start_collector(), start_forecasting()) if task is not None]
+    tasks.append(asyncio.create_task(live_hub.run(), name="live-picture"))
     yield
     for task in tasks:
         task.cancel()
