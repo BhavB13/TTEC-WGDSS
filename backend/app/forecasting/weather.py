@@ -17,6 +17,7 @@ from app.core.config import settings
 from app.data.temperature_sampling import TRINIDAD_TEMPERATURE_SAMPLING_POINTS as POINTS
 from app.database.session import SessionLocal
 from app.models.forecasting import PointWeather
+from app.telemetry.clock import utc_now
 
 MODELS = ("ecmwf_ifs025", "gfs_seamless")
 VARIABLES = {
@@ -30,6 +31,8 @@ COLUMNS = tuple(VARIABLES.values())
 DAY1, LATEST = "day1", "latest"
 # Enough past days for "warmer than the last week" comparisons.
 PAST_DAYS = 14
+# An older download is ignored, so a failed source cannot linger in the average.
+MAX_DOWNLOAD_AGE = timedelta(hours=12)
 
 
 class WeatherUnavailable(RuntimeError):
@@ -112,9 +115,10 @@ class WeatherStore:
     def __init__(self, session_factory=SessionLocal) -> None:
         self.session_factory = session_factory
 
-    def save(self, rows: list[dict]) -> int:
+    def save(self, rows: list[dict], now: datetime | None = None) -> int:
         if not rows:
             return 0
+        now = now or utc_now()
         hours = [row["valid_hour"] for row in rows]
         with self.session_factory.begin() as session:
             existing = {
@@ -131,8 +135,9 @@ class WeatherStore:
                 if key in existing:
                     for column in COLUMNS:
                         setattr(existing[key], column, row[column])
+                    existing[key].downloaded_at = now
                 else:
-                    session.add(PointWeather(**row))
+                    session.add(PointWeather(**row, downloaded_at=now))
         return len(rows)
 
     def covered_through(self, lead: str) -> datetime | None:
@@ -144,8 +149,13 @@ class WeatherStore:
                 .limit(1)
             )
 
-    def grid(self, lead: str, start: datetime, hours: int) -> dict[str, np.ndarray]:
-        """``{column: array[point, hour]}``, averaged over the weather models."""
+    def grid(
+        self, lead: str, start: datetime, hours: int, since: datetime | None = None
+    ) -> dict[str, np.ndarray]:
+        """``{column: array[point, hour]}``, averaged over the weather models.
+
+        Rows last downloaded before ``since`` are ignored.
+        """
 
         total = {name: np.zeros((len(POINTS), hours)) for name in COLUMNS}
         count = {name: np.zeros((len(POINTS), hours)) for name in COLUMNS}
@@ -160,6 +170,7 @@ class WeatherStore:
                     PointWeather.lead == lead,
                     PointWeather.valid_hour >= start,
                     PointWeather.valid_hour < start + timedelta(hours=hours),
+                    PointWeather.downloaded_at >= (since or datetime.min),
                 )
             ):
                 place = position.get(row[0])

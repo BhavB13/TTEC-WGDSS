@@ -19,6 +19,7 @@ class PointWeather(Base):
     # "day1" was issued about a day ahead (training); "latest" is the newest run.
     lead: Mapped[str] = mapped_column(String(8), nullable=False)
     valid_hour: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    downloaded_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     temperature_c: Mapped[float | None] = mapped_column(Float, nullable=True)
     humidity_percent: Mapped[float | None] = mapped_column(Float, nullable=True)
     cloud_percent: Mapped[float | None] = mapped_column(Float, nullable=True)

@@ -57,7 +57,7 @@ class ForecastRunner:
         if now < self._next_weather:
             return
         try:
-            self.service.weather.save(self.fetch_weather())
+            self.service.weather.save(self.fetch_weather(), now)
             self.health.weather_updated_at, self.health.weather_problem = now, None
             self._next_weather = now + WEATHER_EVERY
         except WeatherUnavailable as exc:
@@ -77,8 +77,12 @@ class ForecastRunner:
         if now < self._next_training:
             return False
         newest = self.service.registry.newest()
-        if newest is None:
+        try:
+            self.service.model()
+        except NoModel:
             return True  # nothing to forecast with yet
+        if newest is None:
+            return True
         due = now - newest >= timedelta(days=settings.FORECAST_RETRAIN_DAYS)
         return due and to_local(now).hour == TRAINING_LOCAL_HOUR
 

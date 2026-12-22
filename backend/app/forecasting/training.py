@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timedelta
+from datetime import datetime
 
 import numpy as np
 
@@ -29,7 +29,7 @@ FOLDS = 4
 FOLD_HOURS = 24 * 28
 # Model features look back this far before they mean much.
 WARM_UP_HOURS = 24 * 21
-MIN_TRAINING_HOURS = 24 * 45
+MIN_TRAINING_HOURS = 24 * 49
 MIN_IMPROVEMENT = 0.02
 COMPARE_GAPS = (2, 4, 7, 13)
 
@@ -57,6 +57,8 @@ class Bundle:
     weights: dict[str, float]
     fits: dict[tuple[str, int], GapFit]
     notes: dict[str, object] = field(default_factory=dict)
+    # Learned from simulator readings, so never usable on real ones.
+    simulated: bool = False
 
     def predict(self, frame: Frame, gap: int, rows: np.ndarray, *, with_weather: bool) -> np.ndarray:
         fit = self.fits[WEATHER if with_weather else NO_WEATHER, gap]
@@ -132,7 +134,7 @@ def recent_blocks(frame: Frame, folds: int = FOLDS, hours: int = FOLD_HOURS) -> 
     end = len(frame)
     room = end - WARM_UP_HOURS - MIN_TRAINING_HOURS
     if room < 24 * 7:
-        raise NotEnoughHistory("At least ten weeks of hourly demand are needed")
+        raise NotEnoughHistory("At least eleven weeks of hourly demand are needed")
     hours = min(hours, room // folds)
     return [(end - (k + 1) * hours, end - k * hours) for k in reversed(range(folds))]
 
@@ -252,11 +254,13 @@ def choose_weights(frame: Frame) -> tuple[dict[str, float], dict[str, object]]:
             )
         )
 
-    base, learned = error(current), error(learn_weights(frame, before))
+    learned_weights = learn_weights(frame, before)
+    base, learned = error(current), error(learned_weights)
     evidence = {"hand_set_mae": round(base, 3), "learned_mae": round(learned, 3)}
     if learned < base * (1 - MIN_IMPROVEMENT):
-        everything = np.ones(len(frame), bool)
-        return learn_weights(frame, everything), {"source": "learned", **evidence}
+        # Kept exactly as tested. Relearning them on the test weeks would let
+        # the error range see its own answers.
+        return learned_weights, {"source": "learned", **evidence}
     return current, {
         "source": "hand_set",
         "reason": "Learned weights did not forecast clearly better",
@@ -268,33 +272,44 @@ def choose_weights(frame: Frame) -> tuple[dict[str, float], dict[str, object]]:
 
 
 def challenge(frame: Frame, active: Bundle, days: int = 14) -> dict[str, object]:
-    """Compare a refit with the active model on the newest days.
+    """Would retraining have beaten the active model on the newest days?
 
-    The refit never sees those days. If the active model has, the comparison
-    favours it, which is the safe direction.
+    The candidate goes through the whole routine, weights and fallback rules
+    included, on the data before those days. Each model then predicts as it
+    would in service. If the active model has already seen some of the days the
+    comparison favours it, which is the safe direction.
     """
 
     split = len(frame) - 24 * days
-    challenger_error, active_error = [], []
+    earlier = frame.before(split)
+    earlier.weights, _ = choose_weights(earlier)
+    candidate = train(earlier, "candidate", gaps=COMPARE_GAPS)
+    rows = (np.arange(len(frame)) >= split) & np.isfinite(frame.demand)
+
+    def predictions(bundle: Bundle, gap: int) -> np.ndarray:
+        seen = replace(frame, weights=bundle.weights)
+        result = bundle.predict(seen, gap, rows, with_weather=False)
+        if (WEATHER, gap) in bundle.fits:
+            covered = frame.has_weather[rows]
+            result = np.where(
+                covered, bundle.predict(seen, gap, rows, with_weather=True), result
+            )
+        return result
+
+    new_errors, old_errors = [], []
     for gap in COMPARE_GAPS:
-        with_weather = (WEATHER, gap) in active.fits and frame.has_weather[split:].all()
-        trial = test_forward(
-            frame, gap, [(split, len(frame))], with_weather=with_weather, full=with_weather
-        )
-        rows = np.zeros(len(frame), bool)
-        rows[trial.index] = True
-        previous = active.predict(
-            replace(frame, weights=active.weights), gap, rows, with_weather=with_weather
-        )
-        known = np.isfinite(previous)
-        challenger_error.append(mae(trial.actual[known], trial.predicted[known]))
-        active_error.append(mae(trial.actual[known], previous[known]))
-    new, old = float(np.mean(challenger_error)), float(np.mean(active_error))
+        new, old = predictions(candidate, gap), predictions(active, gap)
+        both = np.isfinite(new) & np.isfinite(old) & np.isfinite(shift(frame.demand, gap)[rows])
+        if not both.any():
+            raise NotEnoughHistory("Not enough recent demand to compare models")
+        new_errors.append(mae(frame.demand[rows][both], new[both]))
+        old_errors.append(mae(frame.demand[rows][both], old[both]))
+    new_error, old_error = float(np.mean(new_errors)), float(np.mean(old_errors))
     return {
-        "promote": new <= old,
-        "challenger_mae": round(new, 3),
-        "active_mae": round(old, 3),
+        "promote": new_error <= old_error,
+        "challenger_mae": round(new_error, 3),
+        "active_mae": round(old_error, 3),
         "days": days,
         "active_saw_these_days": active.trained_through > frame.hour(split),
-        "compared_at": (frame.hour(len(frame) - 1) + timedelta(hours=1)).isoformat(),
+        "compared_through": (frame.hour(len(frame) - 1) + HOUR).isoformat(),
     }

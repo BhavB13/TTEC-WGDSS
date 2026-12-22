@@ -34,6 +34,7 @@ def upgrade() -> None:
     sa.Column('model', sa.String(length=32), nullable=False),
     sa.Column('lead', sa.String(length=8), nullable=False),
     sa.Column('valid_hour', sa.DateTime(), nullable=False),
+    sa.Column('downloaded_at', sa.DateTime(), nullable=False),
     sa.Column('temperature_c', sa.Float(), nullable=True),
     sa.Column('humidity_percent', sa.Float(), nullable=True),
     sa.Column('cloud_percent', sa.Float(), nullable=True),

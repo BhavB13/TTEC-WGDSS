@@ -14,7 +14,7 @@ from app.forecasting.weather import DAY1, WeatherStore, WeatherUnavailable, fetc
 from app.models.telemetry import TelemetryHourly
 from app.telemetry.clock import hour_floor, utc_now
 from app.telemetry.fields import DEMAND
-from app.telemetry.store import TelemetryStore
+from app.telemetry.store import SIMULATOR_SOURCE, TelemetryStore
 
 logger = logging.getLogger(__name__)
 
@@ -68,12 +68,16 @@ def retrain(
     except WeatherUnavailable:
         logger.warning("Training continues with the weather already stored")
     frame.weights, weight_evidence = choose_weights(frame)
+    simulated = telemetry.collected_source() == SIMULATOR_SOURCE
     try:
         active = registry.active()
     except NoModel:
         active = None
+    if active is not None and active.simulated != simulated:
+        active = None  # not a fair or safe comparison
     comparison = challenge(frame, active) if active is not None else None
     bundle = train(frame, now.strftime(VERSION_FORMAT))
+    bundle.simulated = simulated
     bundle.notes = {"weights": weight_evidence, "comparison": comparison}
     registry.save(bundle)
     promoted = comparison is None or bool(comparison["promote"])

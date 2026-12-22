@@ -16,7 +16,7 @@ with an 80% range. The code is in `backend/app/forecasting/`.
    the model built for that delay is used. Beyond three hours no forecast is
    issued.
 5. A second set of models needs no weather. It takes over when weather is
-   missing. Missing values are never replaced with a fixed temperature.
+   missing or was downloaded more than 12 hours ago. Missing values are never replaced with a fixed temperature.
 
 The range comes from errors on weeks the model had not seen, scaled by hour of
 day. Risk uses the same errors: it is the chance that demand would eat into the
@@ -25,8 +25,9 @@ reserve target if online capacity stayed as it is now.
 ## Measured accuracy
 
 The method was chosen on December 2025 to April 2026. It was then scored once on
-15 April to 31 May 2026, refitting weekly. Figures are average errors in MW.
-Weather is the forecast issued the day before.
+15 April to 31 May 2026, refitting weekly. Figures are average errors in MW,
+with SCADA up to date (the newest complete hour is the one before now). Weather is
+the forecast issued the day before.
 
 | Hours ahead | WGDSS | Same hour last week | 80% range held |
 |---|---|---|---|
@@ -48,16 +49,18 @@ Limits of this evidence:
 ## Map point weights
 
 Weights are learned from demand at each retraining and used only when they
-forecast at least 2% better than the hand-set ones. On the available history
+forecast at least 2% better than the hand-set ones on weeks they were not learned
+from. On the available history
 they did not (14.65 MW against 14.63), so the hand-set weights remain.
 Neighbouring points warm up together, so demand alone cannot separate them well.
 `GET /api/v1/forecast/model` gives the weights, their source and the reason.
 
 ## Retraining
 
-WGDSS retrains weekly at about 2 am, or as soon as ten weeks of history exist if
-there is no model. A new model is compared with the active one on the newest two
-weeks and takes over only if its error is no higher. To train now or go back one
+WGDSS retrains weekly at about 2 am, or as soon as eleven weeks of history exist
+if there is no model. The whole routine is first rehearsed without the newest two
+weeks. The new model takes over only if the rehearsal forecast those weeks at least
+as well as the active model. To train now or go back one
 model:
 
 ```
@@ -66,7 +69,8 @@ python scripts/train_forecast.py --rollback
 ```
 
 Models are plain numbers with a checksum in `FORECAST_MODEL_DIR`. Loading one
-never runs stored code.
+never runs stored code. A model trained on simulator readings is refused on real
+ones.
 
 ## Yearly upkeep
 
@@ -77,7 +81,6 @@ add new dates with `FORECAST_EXTRA_HOLIDAY_DATES`.
 
 | Address | Gives |
 |---|---|
-| `GET /api/v1/forecast` | Hourly forecast, next peak and capacity risk |
 | `GET /api/v1/forecast/accuracy?days=7` | Issued forecasts against actual demand |
 | `GET /api/v1/forecast/model` | Active model, test errors and point weights |
 

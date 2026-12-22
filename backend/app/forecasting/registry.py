@@ -11,17 +11,23 @@ import io
 import json
 import os
 import re
+import threading
+import time
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
+from uuid import uuid4
 
 import numpy as np
 
 from app.core.config import settings
 from app.forecasting.model import GapModel, Uncertainty
-from app.forecasting.training import Bundle, GapFit
+from app.forecasting.training import MAX_GAP, NO_WEATHER, Bundle, GapFit
 
 FORMAT = 1
 VERSION_FORMAT = "%Y%m%dT%H%M%SZ"
+LOCK_WAIT_SECONDS = 5
+LOCK_STALE_SECONDS = 60
 _VERSION = re.compile(r"[A-Za-z0-9._-]{1,64}")
 
 
@@ -33,6 +39,7 @@ class ModelRegistry:
     def __init__(self, directory: str | Path | None = None) -> None:
         self.directory = Path(directory or settings.FORECAST_MODEL_DIR)
         self._loaded: dict[str, Bundle] = {}
+        self._cache_lock = threading.Lock()
 
     def save(self, bundle: Bundle) -> None:
         self._name(bundle.version)
@@ -61,13 +68,14 @@ class ModelRegistry:
         description = {
             "format": FORMAT,
             "version": bundle.version,
-            "sha256": hashlib.sha256(data).hexdigest(),
+            "simulated": bundle.simulated,
             "trained_from": bundle.trained_from.isoformat(),
             "trained_through": bundle.trained_through.isoformat(),
             "weights": bundle.weights,
             "notes": bundle.notes,
             "fits": fits,
         }
+        description["sha256"] = _checksum(description, data)
         _write(
             self.directory / f"{bundle.version}.json",
             json.dumps(description, indent=1).encode(),
@@ -82,9 +90,11 @@ class ModelRegistry:
             data = (self.directory / f"{name}.npz").read_bytes()
         except FileNotFoundError:
             raise NoModel(f"Forecast model {name} is missing") from None
-        if description["format"] != FORMAT:
+        except (OSError, ValueError):
+            raise NoModel(f"Forecast model {name} cannot be read") from None
+        if not isinstance(description, dict) or description.get("format") != FORMAT:
             raise NoModel(f"Forecast model {name} was made by another WGDSS version")
-        if hashlib.sha256(data).hexdigest() != description["sha256"]:
+        if description.pop("sha256", None) != _checksum(description, data):
             raise NoModel(f"Forecast model {name} is damaged")
         fits = {}
         with np.load(io.BytesIO(data), allow_pickle=False) as arrays:
@@ -114,23 +124,48 @@ class ModelRegistry:
             weights=description["weights"],
             fits=fits,
             notes=description["notes"],
+            simulated=description["simulated"],
         )
 
     def activate(self, version: str) -> None:
-        self.load(version)  # refuse to activate something unusable
-        current = self._pointer()
-        if current.get("active") == version:
-            return
-        self._point(version, current.get("active"))
+        _require_complete(self.load(version))
+        with self._exclusive():
+            current = self._pointer()
+            if current.get("active") != version:
+                self._point(version, current.get("active"))
 
     def rollback(self) -> str:
-        current = self._pointer()
-        previous = current.get("previous")
-        if not previous:
-            raise NoModel("There is no earlier forecast model to return to")
-        self.load(previous)
-        self._point(previous, current["active"])
+        with self._exclusive():
+            current = self._pointer()
+            previous = current.get("previous")
+            if not previous:
+                raise NoModel("There is no earlier forecast model to return to")
+            _require_complete(self.load(previous))
+            self._point(previous, current["active"])
         return previous
+
+    @contextmanager
+    def _exclusive(self):
+        """One change of the active model at a time, across processes too."""
+
+        self.directory.mkdir(parents=True, exist_ok=True)
+        lock = self.directory / "active.lock"
+        deadline = time.monotonic() + LOCK_WAIT_SECONDS
+        while True:
+            try:
+                os.close(os.open(lock, os.O_CREAT | os.O_EXCL))
+                break
+            except (FileExistsError, PermissionError):
+                if _age(lock) > LOCK_STALE_SECONDS:
+                    lock.unlink(missing_ok=True)  # left behind by a crash
+                elif time.monotonic() > deadline:
+                    raise NoModel("Another change of forecast model is in progress") from None
+                else:
+                    time.sleep(0.05)
+        try:
+            yield
+        finally:
+            lock.unlink(missing_ok=True)
 
     def active(self) -> Bundle:
         version = self._pointer().get("active")
@@ -141,10 +176,12 @@ class ModelRegistry:
     def get(self, version: str) -> Bundle:
         """Like ``load``, but keeps the last few models in memory."""
 
-        if version not in self._loaded:
-            bundle = self.load(version)
-            self._loaded = {**dict(list(self._loaded.items())[-2:]), version: bundle}
-        return self._loaded[version]
+        with self._cache_lock:
+            bundle = self._loaded.get(version)
+            if bundle is None:
+                bundle = self.load(version)
+                self._loaded = {**dict(list(self._loaded.items())[-2:]), version: bundle}
+            return bundle
 
     def versions(self) -> list[str]:
         return sorted(
@@ -177,6 +214,8 @@ class ModelRegistry:
             return json.loads((self.directory / "active.json").read_text("utf-8"))
         except FileNotFoundError:
             return {}
+        except (OSError, ValueError):
+            raise NoModel("The record of the active forecast model cannot be read") from None
 
     def _point(self, active: str, previous: str | None) -> None:
         _write(
@@ -191,9 +230,41 @@ class ModelRegistry:
         return version
 
 
+def _checksum(description: dict, data: bytes) -> str:
+    """Covers the description too: weights and fallback rules change answers."""
+
+    text = json.dumps(description, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode() + data).hexdigest()
+
+
+def _require_complete(bundle: Bundle) -> None:
+    variants = {variant for variant, _ in bundle.fits}
+    complete = NO_WEATHER in variants and all(
+        (variant, gap) in bundle.fits for variant in variants for gap in range(1, MAX_GAP + 1)
+    )
+    finite = all(
+        np.isfinite(values).all()
+        for fit in bundle.fits.values()
+        for values in (
+            fit.uncertainty.spread,
+            fit.uncertainty.quantiles,
+            *(fit.model.arrays().values() if fit.model else ()),
+        )
+    )
+    if not complete or not finite:
+        raise NoModel(f"Forecast model {bundle.version} is incomplete")
+
+
+def _age(path: Path) -> float:
+    try:
+        return time.time() - path.stat().st_mtime
+    except OSError:
+        return 0.0
+
+
 def _write(path: Path, data: bytes) -> None:
     """Replace the file in one step, so a crash cannot leave half a model."""
 
-    temporary = path.with_name(path.name + ".tmp")
+    temporary = path.with_name(f"{path.name}.{uuid4().hex}.tmp")
     temporary.write_bytes(data)
     os.replace(temporary, path)

@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
+import json
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 
 import numpy as np
 import pytest
 import requests
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, update
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.forecasting import retrain as retraining
+from app.forecasting import registry as registry_module
 from app.forecasting import training, weather
 from app.forecasting.dataset import Frame, empty_weather
 from app.forecasting.features import features_for
@@ -22,12 +25,10 @@ from app.forecasting.runner import ForecastRunner
 from app.forecasting.service import (
     ForecastService,
     ForecastUnavailable,
-    capacity_risk,
-    next_peak,
 )
 from app.forecasting.weather import DAY1, LATEST, MODELS, POINTS, WeatherStore, hand_set_weights
 from app.models.base import Base
-from app.models.telemetry import TelemetryHourly
+from app.models.forecasting import PointWeather
 from app.telemetry.fields import DEMAND, TEMPERATURE
 from app.telemetry.store import TelemetryStore
 
@@ -171,15 +172,10 @@ def test_model_beats_simple_rules_and_its_range_holds(frame):
 
 
 def test_short_history_is_refused(frame):
-    hours = 24 * 40
-    short = replace(
-        frame,
-        demand=frame.demand[:hours],
-        temperature=frame.temperature[:hours],
-        weather={name: values[:, :hours] for name, values in frame.weather.items()},
-    )
-    with pytest.raises(training.NotEnoughHistory):
-        training.train(short, "short", gaps=[2])
+    eleven_weeks = 24 * 77
+    assert training.recent_blocks(frame.before(eleven_weeks))
+    with pytest.raises(training.NotEnoughHistory, match="eleven weeks"):
+        training.train(frame.before(eleven_weeks - 24), "short", gaps=[2])
 
 
 def test_weights_change_only_when_they_forecast_better(frame):
@@ -195,19 +191,42 @@ def test_weights_change_only_when_they_forecast_better(frame):
     assert sum(weights.values()) == pytest.approx(1, abs=0.001)
 
 
+def test_learned_weights_never_see_the_test_weeks(monkeypatch):
+    one_point = make_frame(point="scarborough")
+    first_test_hour = training.recent_blocks(one_point)[0][0]
+    seen = []
+    real = training.learn_weights
+
+    def spy(frame, rows):
+        seen.append(int(np.flatnonzero(rows).max()))
+        return real(frame, rows)
+
+    monkeypatch.setattr(training, "learn_weights", spy)
+    training.choose_weights(one_point)
+    assert seen == [first_test_hour - 1]
+
+
+def test_challenge_trains_the_whole_candidate_on_earlier_days_only(frame, bundle, monkeypatch):
+    lengths = []
+    real = training.train
+
+    def spy(earlier, *args, **kwargs):
+        lengths.append(len(earlier))
+        return real(earlier, *args, **kwargs)
+
+    monkeypatch.setattr(training, "train", spy)
+    result = training.challenge(frame, bundle)
+    assert lengths == [len(frame) - 24 * 14]
+    assert result["active_saw_these_days"] is True
+
+
 def test_a_worse_challenger_is_not_promoted(frame, bundle, monkeypatch):
-    assert "promote" in training.challenge(frame, bundle)
     poor = replace(bundle, fits={key: replace(fit, method="usual", carry=0.0)
                                  for key, fit in bundle.fits.items()})
     assert training.challenge(frame, poor)["promote"] is True
 
-    real = training.test_forward
-
-    def spoiled(*args, **kwargs):
-        trial = real(*args, **kwargs)
-        return replace(trial, predicted=trial.predicted + 80)
-
-    monkeypatch.setattr(training, "test_forward", spoiled)
+    # A candidate whose fallback rule was chosen must be judged on that rule.
+    monkeypatch.setattr(training, "train", lambda *args, **kwargs: poor)
     assert training.challenge(frame, bundle)["promote"] is False
 
 
@@ -228,6 +247,16 @@ def test_saved_models_predict_the_same_and_damage_is_noticed(tmp_path, frame, bu
     path.write_bytes(path.read_bytes()[:-1] + b"x")
     with pytest.raises(NoModel, match="damaged"):
         registry.load(bundle.version)
+    registry.save(bundle)
+    text = (tmp_path / f"{bundle.version}.json").read_text()
+    changed = json.loads(text)
+    changed["weights"]["scarborough"] = 0.9
+    (tmp_path / f"{bundle.version}.json").write_text(json.dumps(changed))
+    with pytest.raises(NoModel, match="damaged"):
+        registry.load(bundle.version)
+    (tmp_path / f"{bundle.version}.json").write_text(text[:50])
+    with pytest.raises(NoModel, match="cannot be read"):
+        registry.load(bundle.version)
 
 
 def test_activation_rollback_and_pruning(tmp_path, bundle):
@@ -236,7 +265,7 @@ def test_activation_rollback_and_pruning(tmp_path, bundle):
         registry.active()
     with pytest.raises(NoModel):
         registry.rollback()
-    small = {key: fit for key, fit in bundle.fits.items() if key[1] == 1}
+    small = {key: replace(fit, model=None, method="usual") for key, fit in bundle.fits.items()}
     names = [f"2026050{day}T060000Z" for day in range(1, 9)]
     for name in names:
         registry.save(replace(bundle, version=name, fits=small))
@@ -249,6 +278,27 @@ def test_activation_rollback_and_pruning(tmp_path, bundle):
     assert registry.active().version == names[0]
     with pytest.raises(NoModel):
         registry.load("../secrets")
+    registry.save(replace(bundle, version="partial", fits={k: small[k] for k in list(small)[:3]}))
+    with pytest.raises(NoModel, match="incomplete"):
+        registry.activate("partial")
+
+
+def test_changes_of_active_model_wait_for_each_other(tmp_path, bundle, monkeypatch):
+    registry, other = ModelRegistry(tmp_path), ModelRegistry(tmp_path)
+    small = {key: replace(fit, model=None, method="usual") for key, fit in bundle.fits.items()}
+    names = [f"2026050{day}T060000Z" for day in range(1, 6)]
+    for name in names:
+        registry.save(replace(bundle, version=name, fits=small))
+    with ThreadPoolExecutor(5) as pool:
+        list(pool.map(lambda pair: pair[0].activate(pair[1]),
+                      zip([registry, other] * 3, names, strict=False)))
+    pointer = json.loads((tmp_path / "active.json").read_text())
+    assert pointer["active"] in names and pointer["previous"] in names
+    assert not list(tmp_path.glob("*.tmp")) and not (tmp_path / "active.lock").exists()
+    monkeypatch.setattr(registry_module, "LOCK_WAIT_SECONDS", 0.1)
+    (tmp_path / "active.lock").touch()
+    with pytest.raises(NoModel, match="in progress"):
+        registry.rollback()
 
 
 # -- weather download ------------------------------------------------------
@@ -321,7 +371,8 @@ def system(tmp_path, frame, bundle):
             for lead in (LATEST,)
             for p, point in enumerate(POINTS)
             for i in range(first, len(frame))
-        ]
+        ],
+        frame.hour(issued),
     )
     registry = ModelRegistry(tmp_path)
     registry.save(bundle)
@@ -341,7 +392,6 @@ def test_forecast_covers_this_hour_and_the_next_24(system, frame):
     expected = np.array([point.expected_mw for point in result.points])
     assert np.abs(actual - expected).mean() < 30
     assert all(p.lower_mw < p.expected_mw < p.upper_mw for p in result.points)
-    assert next_peak(result).expected_mw == max(p.expected_mw for p in result.points[1:])
 
 
 def test_late_demand_uses_the_model_for_that_delay_then_stops(system):
@@ -355,23 +405,38 @@ def test_late_demand_uses_the_model_for_that_delay_then_stops(system):
 
 def test_missing_weather_switches_model_instead_of_guessing(system):
     system.weather = WeatherStore(system.telemetry.session_factory)
-    system.weather.grid = lambda lead, start, hours: empty_weather(hours)
+    system.weather.grid = lambda lead, start, hours, since: empty_weather(hours)
     result = system.forecast(system.now)
     assert not result.weather_used
     assert len(result.points) == 25
 
 
-def test_a_recreated_forecast_hides_readings_that_arrived_later(system):
-    newest = system.now.replace(minute=0) - timedelta(hours=1)
+def test_weather_from_an_old_download_is_not_used(system):
+    assert system.forecast(system.now).weather_used
     with system.telemetry.session_factory.begin() as session:
-        row = session.scalars(
-            select(TelemetryHourly).where(
-                TelemetryHourly.field == DEMAND, TelemetryHourly.hour_start == newest
-            )
-        ).one()
-        row.available_at = system.now + timedelta(minutes=30)
-    assert system.forecast(system.now).points[0].gap == 1
-    assert system.forecast(system.now, as_known_then=True).points[0].gap == 2
+        session.execute(update(PointWeather).values(downloaded_at=system.now - timedelta(hours=13)))
+    assert not system.forecast(system.now).weather_used
+
+
+def test_rollback_replaces_the_forecast_on_screen(system, bundle):
+    later = replace(bundle, version="20260512T060000Z")
+    assert system.save(system.forecast(system.now))
+    system.registry.save(later)
+    system.registry.activate(later.version)
+    assert system.save(system.forecast(system.now))
+    assert system.registry.rollback() == bundle.version
+    assert system.save(system.forecast(system.now))
+    assert system.latest()[0].model_version == bundle.version
+
+
+def test_a_model_from_simulated_readings_never_forecasts_real_demand(system, bundle):
+    name = "20260513T060000Z"
+    system.registry.save(replace(bundle, version=name, simulated=True))
+    system.registry.activate(name)
+    with pytest.raises(NoModel, match="simulated"):
+        system.forecast(system.now)
+    runner = ForecastRunner(system, lambda: system.now)
+    assert runner.training_due()
 
 
 def test_forecasts_are_stored_once_and_scored(system, frame):
@@ -388,25 +453,6 @@ def test_forecasts_are_stored_once_and_scored(system, frame):
     rows = system.accuracy(result.issue_hour, result.issue_hour + timedelta(hours=25))
     assert [row["horizon_hours"] for row in rows] == list(range(25))
     assert all(row["forecasts"] == 1 for row in rows)
-
-
-def test_risk_follows_the_error_range(system):
-    result = system.forecast(system.now)
-    peak = next_peak(result)
-
-    def at_peak(online):
-        return next(
-            item
-            for item in capacity_risk(result, system.registry, online, reserve_mw=30)
-            if item.target_hour == peak.target_hour
-        )
-
-    plenty, tight, short = at_peak(1700), at_peak(peak.expected_mw + 30), at_peak(900)
-    assert plenty.level == "NORMAL"
-    assert 30 < tight.chance_short_percent < 70
-    assert tight.margin_mw == pytest.approx(0, abs=0.2)
-    assert short.level == "ACT"
-    assert short.chance_short_percent < 100
 
 
 # -- background work -------------------------------------------------------
@@ -449,11 +495,11 @@ def test_training_runs_when_there_is_no_model_and_then_weekly(system, tmp_path):
     assert runner.training_due()
 
     def refuse(*args):
-        raise training.NotEnoughHistory("At least ten weeks of hourly demand are needed")
+        raise training.NotEnoughHistory("At least eleven weeks of hourly demand are needed")
 
     runner.train = refuse
     runner.train_now()
-    assert "ten weeks" in runner.health.training_problem
+    assert "eleven weeks" in runner.health.training_problem
     assert not runner.training_due()  # does not retry every minute
 
 
@@ -482,7 +528,7 @@ def test_retraining_records_its_evidence(system, frame, monkeypatch, tmp_path):
 
 def make_small(system):
     active = system.registry.active()
-    return replace(active, fits={k: v for k, v in active.fits.items() if k[1] <= 2})
+    return replace(active, fits={k: replace(v, model=None, method="usual") for k, v in active.fits.items()})
 
 
 def test_weather_store_averages_models_and_updates(system):

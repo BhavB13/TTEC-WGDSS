@@ -8,21 +8,21 @@ from datetime import datetime
 import numpy as np
 from sqlalchemy import select
 
-from app.core.config import settings
 from app.forecasting.dataset import HOUR, load_frame
 from app.forecasting.features import HISTORY_HOURS
-from app.forecasting.registry import ModelRegistry
+from app.forecasting.registry import ModelRegistry, NoModel
 from app.forecasting.training import (
     HORIZON_HOURS,
     MAX_DELAY_HOURS,
     NO_WEATHER,
     WEATHER,
+    Bundle,
 )
-from app.forecasting.weather import LATEST, WeatherStore
+from app.forecasting.weather import LATEST, MAX_DOWNLOAD_AGE, WeatherStore
 from app.models.forecasting import LoadForecastPoint, LoadForecastRun
 from app.telemetry.clock import hour_floor, utc_now
 from app.telemetry.fields import DEMAND
-from app.telemetry.store import TelemetryStore
+from app.telemetry.store import SIMULATOR_SOURCE, TelemetryStore
 
 LOWER, UPPER = 0.10, 0.90  # an 80% range
 
@@ -62,17 +62,27 @@ class ForecastService:
         self.weather = weather or WeatherStore(self.telemetry.session_factory)
         self.registry = registry or ModelRegistry()
 
-    def forecast(
-        self, now: datetime | None = None, *, lead: str = LATEST, as_known_then: bool = False
-    ) -> Forecast:
-        """Forecast this hour and the next 24.
+    def model(self) -> Bundle:
+        """The active model, unless it was trained on the other kind of data."""
 
-        ``as_known_then`` hides readings that had not arrived by ``now``. Use it
-        when recreating a past forecast.
-        """
+        bundle = self.registry.active()
+        if bundle.simulated != self.simulated:
+            raise NoModel(
+                "The forecast model was trained on simulated readings"
+                if bundle.simulated
+                else "The forecast model was trained on real readings"
+            )
+        return bundle
+
+    @property
+    def simulated(self) -> bool:
+        return self.telemetry.collected_source() == SIMULATOR_SOURCE
+
+    def forecast(self, now: datetime | None = None, *, lead: str = LATEST) -> Forecast:
+        """Forecast this hour and the next 24."""
 
         now = now or utc_now()
-        bundle = self.registry.active()
+        bundle = self.model()
         issue = hour_floor(now)
         frame = load_frame(
             issue - HISTORY_HOURS * HOUR,
@@ -80,7 +90,7 @@ class ForecastService:
             telemetry=self.telemetry,
             weather=self.weather,
             lead=lead,
-            known_by=now if as_known_then else None,
+            weather_since=now - MAX_DOWNLOAD_AGE if lead == LATEST else None,
             weights=bundle.weights,
         )
         first = frame.index(issue)
@@ -127,16 +137,18 @@ class ForecastService:
         )
 
     def save(self, forecast: Forecast, now: datetime | None = None) -> bool:
-        """Store a forecast once. Returns False when it was already stored."""
+        """Store a forecast unless it repeats the newest one."""
 
-        same = (
-            LoadForecastRun.issue_hour == forecast.issue_hour,
-            LoadForecastRun.data_through == forecast.data_through,
-            LoadForecastRun.model_version == forecast.model_version,
-            LoadForecastRun.weather_used == forecast.weather_used,
-        )
         with self.telemetry.session_factory.begin() as session:
-            if session.scalar(select(LoadForecastRun.id).where(*same).limit(1)) is not None:
+            newest = session.scalar(
+                select(LoadForecastRun).order_by(LoadForecastRun.id.desc()).limit(1)
+            )
+            # Only the newest counts: after a rollback the earlier model's
+            # forecast has to be stored again to take over.
+            if newest is not None and all(
+                getattr(newest, name) == getattr(forecast, name)
+                for name in ("issue_hour", "data_through", "model_version", "weather_used")
+            ):
                 return False
             session.add(
                 LoadForecastRun(
@@ -221,55 +233,3 @@ class ForecastService:
             }
             for horizon, items in sorted(errors.items())
         ]
-
-
-# -- capacity risk ---------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class HourRisk:
-    target_hour: datetime
-    # Capacity left after expected demand and the reserve target.
-    margin_mw: float
-    chance_short_percent: float
-    level: str
-
-
-def capacity_risk(
-    forecast: Forecast, registry: ModelRegistry, online_mw: float, reserve_mw: float | None = None
-) -> list[HourRisk]:
-    """Chance that demand eats into the reserve, if online capacity stays as it is."""
-
-    reserve = settings.CAPACITY_RISK_REQUIRED_RESERVE_MW if reserve_mw is None else reserve_mw
-    bundle = registry.get(forecast.model_version)
-    variant = WEATHER if forecast.weather_used else NO_WEATHER
-    result = []
-    for point in forecast.points:
-        chance = bundle.fits[variant, point.gap].uncertainty.chance_above(
-            point.expected_mw, point.spread_mw, online_mw - reserve
-        )
-        result.append(
-            HourRisk(
-                target_hour=point.target_hour,
-                margin_mw=round(online_mw - reserve - point.expected_mw, 1),
-                chance_short_percent=round(100 * chance, 1),
-                level=risk_level(chance),
-            )
-        )
-    return result
-
-
-def risk_level(chance: float) -> str:
-    for level, threshold in (
-        ("ACT", settings.CAPACITY_RISK_ADD_GENERATION_PROBABILITY_THRESHOLD),
-        ("PREPARE", settings.CAPACITY_RISK_PREPARE_PROBABILITY_THRESHOLD),
-        ("WATCH", settings.CAPACITY_RISK_WATCH_PROBABILITY_THRESHOLD),
-    ):
-        if chance >= threshold:
-            return level
-    return "NORMAL"
-
-
-def next_peak(forecast: Forecast) -> ForecastPoint:
-    ahead = [point for point in forecast.points if point.horizon_hours >= 1]
-    return max(ahead, key=lambda point: point.expected_mw)

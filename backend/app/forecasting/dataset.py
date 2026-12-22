@@ -35,6 +35,17 @@ class Frame:
     def __len__(self) -> int:
         return len(self.demand)
 
+    def before(self, end: int) -> "Frame":
+        """The same table without anything from hour ``end`` on."""
+
+        return Frame(
+            self.start,
+            self.demand[:end],
+            self.temperature[:end],
+            {name: values[:, :end] for name, values in self.weather.items()},
+            self.weights,
+        )
+
     def index(self, moment: datetime) -> int:
         return int((moment - self.start).total_seconds() // 3600)
 
@@ -69,10 +80,10 @@ def load_frame(
     telemetry: TelemetryStore,
     weather: WeatherStore,
     lead: str = LATEST,
-    known_by: datetime | None = None,
+    weather_since: datetime | None = None,
     weights: dict[str, float] | None = None,
 ) -> Frame:
-    """Load ``[start, end)``. ``known_by`` hides readings that arrived later."""
+    """Load ``[start, end)``."""
 
     start, end = hour_floor(start), hour_floor(end)
     hours = int((end - start) / HOUR)
@@ -80,14 +91,14 @@ def load_frame(
     for name in (DEMAND, TEMPERATURE):
         values = np.full(hours, np.nan)
         for row in telemetry.hourly(name, start, end):
-            if row.value is not None and (known_by is None or row.available_at <= known_by):
+            if row.value is not None:
                 values[int((row.hour_start - start) / HOUR)] = row.value
         columns[name] = values
     return Frame(
         start=start,
         demand=columns[DEMAND],
         temperature=columns[TEMPERATURE],
-        weather=weather.grid(lead, start, hours),
+        weather=weather.grid(lead, start, hours, weather_since),
         weights=weights or hand_set_weights(),
     )
 
