@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from itertools import product
 from statistics import NormalDist
+from zoneinfo import ZoneInfo
 
 from app.core.config import settings
 from app.schemas.capacity_plan import (
@@ -25,6 +26,7 @@ from app.schemas.grid import GridStatusResponse
 from app.schemas.probability import ProbabilityResponse, RiskHorizonResponse
 
 
+TRINIDAD_TZ = ZoneInfo("America/Port_of_Spain")
 ADVISORY_NOTICE = "ADVISORY ONLY - MANUAL OPERATOR ACTION REQUIRED"
 BASELINE_TRA_BASIS = "CURRENT_TRA_HELD_NO_ACTION"
 PLANNED_TRA_BASIS = "CURRENT_TRA_PLUS_PROPOSED_START_BLOCKS"
@@ -831,7 +833,8 @@ def _aware_datetime(value: datetime | None) -> datetime | None:
     if value is None:
         return None
     if value.tzinfo is None:
-        return value.replace(tzinfo=timezone.utc)
+        # Replay and grid timestamps without an offset are Trinidad local time.
+        return value.replace(tzinfo=TRINIDAD_TZ)
     return value
 
 

@@ -337,3 +337,29 @@ def test_live_current_tra_timestamp_must_be_fresh():
     assert plan.status == "UNAVAILABLE"
     assert plan.current_tra_age_seconds is not None
     assert plan.current_tra_age_seconds >= 119
+
+
+def test_replay_times_without_an_offset_are_trinidad_local_time():
+    naive_issue = datetime(2025, 6, 22, 20)
+    grid = _grid().model_copy(
+        update={"timestamp": naive_issue, "source_provider": "SyntheticReplayProvider"}
+    )
+    probability = _probability(
+        points=(
+            OperatingForecastPoint(
+                horizon_minutes=60,
+                forecast_timestamp=naive_issue + timedelta(hours=1),
+                forecast_demand_mw=985.0,
+                forecast_uncertainty_mw=10.0,
+            ),
+        )
+    )
+
+    plan = CapacityPlanningService().build_snapshot_plan("naive", grid, probability)
+
+    local = timezone(timedelta(hours=-4))
+    assert plan.issue_time == datetime(2025, 6, 22, 20, tzinfo=local)
+    assert plan.current_tra_observed_at == plan.issue_time
+    action = plan.recommended_actions[0]
+    assert plan.issue_time <= action.start_by < action.expected_online_at
+    assert action.expected_online_at <= plan.issue_time + timedelta(hours=1)

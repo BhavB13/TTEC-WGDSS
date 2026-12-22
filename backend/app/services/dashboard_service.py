@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timezone, tzinfo
 import math
 from typing import Any
 from uuid import uuid4
@@ -679,8 +679,10 @@ class DashboardService:
                         ),
                         weather_effect_mw=float(row.get("weather_effect_mw", 0)),
                         confidence=float(row.get("forecast_confidence", 1)),
+                        # Forecast rows without an offset are Trinidad local time.
                         forecast_timestamp=self._parse_datetime(
-                            row.get("forecast_timestamp")
+                            row.get("forecast_timestamp"),
+                            naive_tz=ZoneInfo("America/Port_of_Spain"),
                         ),
                         confidence_lower_mw=self._optional_float(
                             row.get("forecast_lower_mw")
@@ -1034,7 +1036,10 @@ class DashboardService:
         return max(0, int((datetime.now(timezone.utc) - observed).total_seconds()))
 
     @staticmethod
-    def _parse_datetime(value: Any) -> datetime | None:
+    def _parse_datetime(
+        value: Any,
+        naive_tz: tzinfo = timezone.utc,
+    ) -> datetime | None:
         if isinstance(value, datetime):
             parsed = value
         else:
@@ -1043,5 +1048,5 @@ class DashboardService:
             except (TypeError, ValueError):
                 return None
         if parsed.tzinfo is None:
-            parsed = parsed.replace(tzinfo=timezone.utc)
+            parsed = parsed.replace(tzinfo=naive_tz)
         return parsed.astimezone(timezone.utc)
