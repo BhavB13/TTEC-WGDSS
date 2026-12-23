@@ -135,7 +135,8 @@ def _tools(chosen: argparse.Namespace) -> int:
         if found is None:
             raise ValueError(f"There is no account named {name}")
         if chosen.from_input:
-            password = sys.stdin.readline().rstrip("\r\n")
+            # PowerShell may put an invisible mark in front of what it sends.
+            password = sys.stdin.buffer.readline().decode("utf-8-sig").rstrip("\r\n")
         else:
             password = getpass.getpass("New password: ")
             if getpass.getpass("Again: ") != password:

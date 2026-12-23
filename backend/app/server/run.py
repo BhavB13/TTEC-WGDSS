@@ -20,6 +20,7 @@ import uvicorn
 
 from app.access.accounts import AccountStore
 from app.core.config import DATA_DIR, settings
+from app.database.engine import engine
 from app.server import backup, certificate, schema, startup
 from app.server.exits import FAILED, RESTART, STOPPED, SUPERVISED
 
@@ -107,13 +108,24 @@ def serve() -> int:
                 if backup.finish_restore():
                     return RESTART  # its settings are read at the start
                 schema.prepare()
-                return asyncio.run(_serve())
+                return asyncio.run(_serve_and_leave())
             except Exception as exc:
                 logger.exception("WGDSS could not start")
                 startup.tell(startup.FAILED, str(exc) or type(exc).__name__)
     except AlreadyRunning as exc:
         logger.error("%s", exc)
     return FAILED
+
+
+async def _serve_and_leave() -> int:
+    code = await _serve()
+    if code != FAILED:
+        # Everything is closed. Python would still wait for work in other threads,
+        # and training can take minutes. SQLite drops a change cut short here.
+        await asyncio.to_thread(engine.dispose)
+        logging.shutdown()
+        os._exit(code)
+    return code
 
 
 async def _serve() -> int:

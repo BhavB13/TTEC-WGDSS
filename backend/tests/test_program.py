@@ -588,3 +588,54 @@ asyncio.run(main())
     assert not frozen
     assert process.wait(20) == 0
     assert said == ["loaded False\n"] and rest == "stopped\n"
+
+
+def test_wgdss_stops_without_waiting_for_training(tmp_path):
+    script = """
+import asyncio, sys, time
+from app.server import backup, run
+async def long_work():
+    await asyncio.to_thread(time.sleep, 60)
+backup.keep_backups = long_work
+sys.exit(run.serve())
+"""
+    import socket
+
+    with socket.socket() as one, socket.socket() as two:
+        one.bind(("127.0.0.1", 0))
+        two.bind(("127.0.0.1", 0))
+        ports = {"HTTP_PORT": str(one.getsockname()[1]), "HTTPS_PORT": str(two.getsockname()[1])}
+    env = {k: v for k, v in os.environ.items() if k != "DATABASE_URL"}
+    process = subprocess.Popen(
+        [sys.executable, "-c", script], cwd=BACKEND, stdin=subprocess.PIPE,
+        env={**env, **ports, "WGDSS_DATA_DIR": str(tmp_path), "WGDSS_SUPERVISED": "1"},
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    told = tmp_path / "startup.json"
+    wait_for(lambda: told.exists() and json.loads(told.read_text())["state"] == "ready", 60)
+    process.stdin.close()
+    began = time.monotonic()
+    assert process.wait(40) == 0
+    assert time.monotonic() - began < 15
+
+
+@pytest.mark.parametrize("mark", [b"", b"\xef\xbb\xbf"])
+def test_a_password_can_be_reset_from_powershell(tmp_path, mark):
+    in_new_process(
+        "from app.server import schema; schema.prepare();"
+        "from app.access.accounts import AccountStore;"
+        "AccountStore().create_first_admin('boss', 'Boss', 'first password')",
+        tmp_path,
+    )
+    env = {k: v for k, v in os.environ.items() if k != "DATABASE_URL"}
+    done = subprocess.run(
+        [sys.executable, "-m", "app.server", "reset-password", "boss", "--from-input"],
+        cwd=BACKEND, env={**env, "WGDSS_DATA_DIR": str(tmp_path)},
+        input=mark + b"second password\r\n", capture_output=True,
+    )
+    assert done.returncode == 0, done.stderr
+    assert "True" in in_new_process(
+        "from app.access.accounts import AccountStore;"
+        "print(AccountStore().sign_in('boss', 'second password') is not None)",
+        tmp_path,
+    )
