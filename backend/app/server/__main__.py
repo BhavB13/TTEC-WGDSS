@@ -2,6 +2,7 @@
 
   WGDSS run                    run it in this window, for a trial
   WGDSS backup                 make a backup now
+  WGDSS stop, WGDSS start      stop or start the installed service
   WGDSS restore FILE           put a backup back (stop WGDSS first)
   WGDSS reset-password NAME    set a new password for an account
   WGDSS simulator              run the practice SCADA on this computer
@@ -116,10 +117,15 @@ def _tools(chosen: argparse.Namespace) -> int:
         from app.server.lock import only_one
 
         with only_one():
-            kept = backup.restore(chosen.file)
-        print("Restored. Enter any SCADA password and weather key again on the System tab.")
-        if kept:
-            print(f"The data that was here before is kept in {kept}")
+            done = backup.restore(chosen.file)
+        print("Restored. Everyone has to sign in again.")
+        if done.scada_password_forgotten:
+            print(
+                "This backup reads SCADA from another address, so the saved SCADA password "
+                "was removed and collecting is off. Enter it again on the System tab."
+            )
+        if done.kept:
+            print(f"The data that was here before is kept in {done.kept}")
     elif chosen.command == "reset-password":
         from app.access.accounts import AccountStore
 

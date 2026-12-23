@@ -33,6 +33,8 @@ export class ApiError extends Error {
 
 /** Sent when the server no longer knows this browser. */
 export const SIGNED_OUT = "wgdss-signed-out";
+/** Sent when something was refused: what this person may do has changed. */
+export const REFUSED = "wgdss-refused";
 export const signedOut = () => window.dispatchEvent(new Event(SIGNED_OUT));
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -43,6 +45,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     const response = await fetch(API + path, { ...init, signal: timeout.signal });
     if (!response.ok) {
       if (response.status === 401 && path !== "/access/sign-in") signedOut();
+      if (response.status === 403) window.dispatchEvent(new Event(REFUSED));
       const body = (await response.json().catch(() => null)) as { detail?: unknown } | null;
       throw new ApiError(
         typeof body?.detail === "string" ? body.detail : "WGDSS could not do that. Try again",
@@ -131,6 +134,7 @@ export async function importReadings(file: File): Promise<ImportResult> {
     | (ImportResult & { detail?: unknown })
     | null;
   if (response.status === 401) signedOut();
+  if (response.status === 403) window.dispatchEvent(new Event(REFUSED));
   if (!response.ok || !body)
     throw new ApiError(
       typeof body?.detail === "string" ? body.detail : "The file could not be read",

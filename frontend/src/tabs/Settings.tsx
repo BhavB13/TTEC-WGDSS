@@ -168,7 +168,7 @@ export default function Settings({ now }: { now: number }) {
         const { restarting } = await saveSettings(changes());
         if (restarting) {
           setMessage({ good: true, text: "Saved. WGDSS is starting again" });
-          await untilBack();
+          await untilBack(view.instance);
         }
         await load();
         setMessage({ good: true, text: "Saved and in use" });
@@ -285,16 +285,14 @@ export default function Settings({ now }: { now: number }) {
   );
 }
 
-/** Waits for the restart: first for it to begin, then for WGDSS to answer again. */
-async function untilBack() {
-  const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
-  await pause(3_000);
-  for (let tries = 0; tries < 60; tries += 1) {
+/** Waits until a newly started WGDSS answers. The old one may still do so for a while. */
+async function untilBack(before: string) {
+  for (let tries = 0; tries < 80; tries += 1) {
+    await new Promise((done) => setTimeout(done, 1_500));
     try {
-      await getSettings();
-      return;
+      if ((await getSettings()).instance !== before) return;
     } catch {
-      await pause(1_500);
+      // Not back yet.
     }
   }
   throw new Error("WGDSS has not come back. Check the log on the server");

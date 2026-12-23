@@ -4,7 +4,7 @@ Installs WGDSS for real, uses it, upgrades it and removes it.
 It changes services, the firewall and C:\ProgramData\WGDSS, so it runs only on a
 throwaway computer such as a GitHub Actions runner.
 #>
-param([Parameter(Mandatory = $true)][string]$Installer)
+param([Parameter(Mandatory = $true)][string]$Installer, [string]$Python = "python")
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
@@ -46,6 +46,19 @@ function Connect {
     $script:me = New-Object Microsoft.PowerShell.Commands.WebRequestSession
     Send POST "/access/sign-in" @{ username = "tester"; password = $password } | Out-Null
 }
+# Works on the stopped database with the source tree, which can also go back a version.
+function Invoke-Database([string]$Code) {
+    $script = Join-Path $env:TEMP "wgdss-database.py"
+    Set-Content $script $Code -Encoding ascii
+    $env:WGDSS_DATA_DIR = $data
+    $env:PYTHONPATH = Join-Path $PSScriptRoot "..\backend"
+    try {
+        $answer = & $Python $script
+        if ($LASTEXITCODE -ne 0) { throw "The database script failed" }
+        return ($answer | Select-Object -Last 1)
+    }
+    finally { Remove-Item Env:WGDSS_DATA_DIR, Env:PYTHONPATH }
+}
 function Get-ServiceProcess { (Get-CimInstance Win32_Service -Filter "Name='WGDSS'").ProcessId }
 function Get-Listener { (Get-NetTCPConnection -State Listen -LocalPort 8080).OwningProcess }
 
@@ -75,7 +88,10 @@ try {
     $script:me = New-Object Microsoft.PowerShell.Commands.WebRequestSession
     Send POST "/access/setup" @{ username = "tester"; name = "Install Test"; password = $password } | Out-Null
     Wait-Until { (& curl.exe -sk https://localhost:8443/api/v1/health) -match "healthy" } "The encrypted address answers"
-    $simulator = Start-Process $program -ArgumentList "simulator" -PassThru -WindowStyle Hidden
+    # From a copy, because a program in use cannot be upgraded.
+    $copy = Join-Path $env:TEMP "wgdss-simulator"
+    Copy-Item -Recurse "C:\Program Files\WGDSS" $copy
+    $simulator = Start-Process "$copy\WGDSS.exe" -ArgumentList "simulator" -PassThru -WindowStyle Hidden
     $scada = @{
         SCADA_API_URL = "http://127.0.0.1:8100/readings"; SCADA_API_AUTH_MODE = "bearer"
         SCADA_API_TOKEN = "simulator-only"
@@ -96,6 +112,16 @@ try {
     Restart-Service WGDSS
     Wait-Until { (Get-Live).state -eq "LIVE" } "Live, and still signed in, after a service restart"
 
+    # -- a start that cannot work is reported
+    & $program stop
+    $other = New-Object System.Net.Sockets.TcpListener ([System.Net.IPAddress]::Loopback), 8080
+    $other.Start()
+    $blocked = Start-Process $program -ArgumentList "start" -Wait -PassThru -WindowStyle Hidden -RedirectStandardError "$logs\blocked.txt"
+    $other.Stop()
+    Assert ($blocked.ExitCode -ne 0) "A start on a taken port is reported as failed"
+    Assert ((Get-Content "$logs\blocked.txt" -Raw) -match "Port 8080") "It says which port"
+    Wait-Until { Test-Healthy } "WGDSS starts once the port is free"
+
     # -- backup and restore
     Send POST "/access/accounts" @{ username = "kept"; name = "Kept"; role = "viewer"; password = $password } | Out-Null
     Send POST "/admin/backup" @{ } | Out-Null
@@ -113,11 +139,60 @@ try {
     Assert (($names -contains "kept") -and ($names -notcontains "later")) "The restored data is the backup's"
 
     # -- upgrade over a running copy
+    $open = Start-Process $program -ArgumentList "simulator", "--port", "8101" -PassThru -WindowStyle Hidden
+    Start-Sleep -Seconds 5
+    Assert ((Invoke-Setup $Installer "in-use") -ne 0) "An upgrade is refused while WGDSS is open in a window"
+    Assert (Test-Healthy) "WGDSS still runs after the refusal"
+    Stop-Process -Id $open.Id -Force
     $marker = "C:\Program Files\WGDSS\_internal\left-from-old-version.txt"
     Set-Content $marker "old"
     Assert ((Invoke-Setup $Installer "upgrade") -eq 0) "Upgraded"
     Assert (-not (Test-Path $marker)) "No files of the old version are left"
     Wait-Until { (Get-Live).state -eq "LIVE" } "Live after the upgrade, with the same data and sign-in"
+
+    # -- upgrade a database of an older version. The first one does not work.
+    & $program stop
+    $older = @"
+import sqlite3
+from alembic import command
+from alembic.config import Config
+from app.server import backup, schema
+config = Config(); config.set_main_option('script_location', str(schema.SCRIPTS))
+command.downgrade(config, 'ea773b7eb8f3')
+with sqlite3.connect(backup.database_path()) as db:
+    db.execute('CREATE TABLE accounts (in_the_way INTEGER)')
+    print(db.execute('SELECT count(*) FROM telemetry_raw').fetchone()[0])
+"@
+    $look = @"
+import sqlite3
+from app.server import backup
+with sqlite3.connect(backup.database_path()) as db:
+    print(db.execute('SELECT count(*) FROM telemetry_raw').fetchone()[0],
+          db.execute('SELECT version_num FROM alembic_version').fetchone()[0])
+"@
+    $readings = [int](Invoke-Database $older)
+    Assert ($readings -gt 100) "Made a database of the version before, with $readings readings"
+    Assert ((Invoke-Setup $Installer "failed-upgrade") -eq 20) "The installer reports an upgrade that fails"
+    & $program stop
+    Assert ((Invoke-Database $look) -eq "$readings ea773b7eb8f3") "The old database is back as it was"
+    $made = @(Get-ChildItem "$data\backups\wgdss-upgrade-*.zip").Count
+    Invoke-Database @"
+import json, sqlite3
+from app.server import backup
+with sqlite3.connect(backup.database_path()) as db:
+    db.execute('DROP TABLE accounts')
+backup.database_path().with_name('upgrading.json').unlink()
+print('ready')
+"@ | Out-Null
+    Assert ((Invoke-Setup $Installer "real-upgrade") -eq 0) "The upgrade works once the fault is gone"
+    Assert (@(Get-ChildItem "$data\backups\wgdss-upgrade-*.zip").Count -eq $made + 1) "It made a backup first"
+    $script:me = New-Object Microsoft.PowerShell.Commands.WebRequestSession
+    Send POST "/access/setup" @{ username = "tester"; name = "Install Test"; password = $password } | Out-Null
+    Wait-Until { (Get-Live).state -eq "LIVE" } "Live on the upgraded database"
+    & $program stop
+    Assert ([int]((Invoke-Database $look) -split " ")[0] -ge $readings) "No reading was lost"
+    & $program start
+    Assert ($LASTEXITCODE -eq 0) "Started"
 
     # -- a forgotten password
     $password = [guid]::NewGuid().ToString()
@@ -139,7 +214,9 @@ try {
 
     $text = (Get-ChildItem "$data\logs\*.log*" | Get-Content -Raw) -join ""
     Assert (-not ($text -match "simulator-only") -and -not $text.Contains($password)) "No passwords in the logs"
-    Assert (-not ($text -match "Traceback")) "No errors in the logs"
+    $faults = @($text -split "`n" | Where-Object { $_ -match "Traceback" -and $_ -notmatch "WGDSS could not start" })
+    if ($faults) { Write-Host "::warning title=Unexpected error::$($faults[0].Substring(0, [Math]::Min(3000, $faults[0].Length)))" }
+    Assert (-not $faults) "No errors in the logs but the ones caused on purpose"
     Write-Host "::notice title=Install test::Every step passed in $([int]((Get-Date) - $started).TotalSeconds) s"
 }
 catch {

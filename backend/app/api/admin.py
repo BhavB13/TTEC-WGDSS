@@ -42,6 +42,8 @@ class ProgramStatus(BaseModel):
 
 
 class SettingsView(BaseModel):
+    # Differs after a restart, so the page knows that its changes are in use.
+    instance: str
     values: dict[str, object]
     secrets_set: dict[str, bool]
     fixed: list[str]
@@ -108,6 +110,7 @@ def _status() -> ProgramStatus:
 @router.get("/settings", response_model=SettingsView)
 async def get_settings(person: Admin) -> SettingsView:
     return SettingsView(
+        instance=run.INSTANCE,
         values=editable.shown(),
         secrets_set={
             name: bool(getattr(editable.settings, name)) for name in sorted(editable.SECRETS)

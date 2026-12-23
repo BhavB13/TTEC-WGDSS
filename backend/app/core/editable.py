@@ -171,6 +171,30 @@ def _place(name: str, value: object) -> object:
     return parts.scheme.lower(), parts.netloc.lower()
 
 
+def restored(saved: dict[str, object]) -> tuple[dict[str, object], bool]:
+    """Settings from a backup, joined with the passwords and keys kept here.
+
+    The second value says whether the SCADA password was left out because the backup
+    reads from another place. Collecting then waits until it is typed again.
+    """
+
+    def places(values: dict[str, object]) -> list[object]:
+        return [
+            _place(name, values.get(name, Settings.model_fields[name].default))
+            for name in _SCADA_DESTINATION
+        ]
+
+    here = read_saved()
+    joined = {name: value for name, value in saved.items() if name in NAMES}
+    joined |= {name: value for name, value in here.items() if name in SECRETS}
+    forgotten = places(saved) != places(here) and any(here.get(name) for name in _SCADA_SECRETS)
+    if forgotten:
+        for name in _SCADA_SECRETS:
+            joined.pop(name, None)
+        joined["SCADA_API_ENABLED"] = False
+    return joined, forgotten
+
+
 def keep(changes: dict[str, object]) -> list[str]:
     """Store checked changes. Returns the names that really changed."""
 

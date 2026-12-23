@@ -65,15 +65,42 @@ begin
   Log('WGDSS ' + Command + ': ' + IntToStr(Code) + ' ' + Problem);
 end;
 
-{ The old version must let go of its files before they are replaced. }
+{ Windows does not let a running program be written to. }
+function StillOpen(): Boolean;
+var
+  Attempt: Integer;
+  Stream: TFileStream;
+begin
+  Result := True;
+  for Attempt := 1 to 20 do
+  begin
+    try
+      Stream := TFileStream.Create(ExpandConstant('{app}\WGDSS.exe'), fmOpenReadWrite);
+      Stream.Free;
+      Result := False;
+      Exit;
+    except
+      Sleep(500);
+    end;
+  end;
+end;
+
+{ The old version must let go of its files before any of them is replaced. }
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Problem: String;
 begin
   Result := '';
-  if FileExists(ExpandConstant('{app}\WGDSS.exe')) then
-    if not Tool('stop', Problem) then
-      Result := 'WGDSS could not be stopped. ' + Problem;
+  if not FileExists(ExpandConstant('{app}\WGDSS.exe')) then
+    Exit;
+  if not Tool('stop', Problem) then
+    Result := 'WGDSS could not be stopped. ' + Problem
+  else if StillOpen() then
+  begin
+    Result := 'WGDSS is still open in another window, such as the practice SCADA. ' +
+      'Close it and run this installer again. Nothing was changed.';
+    Tool('start', Problem);
+  end;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -84,7 +111,8 @@ begin
     if not (Tool('install', Problem) and Tool('start', Problem)) then
     begin
       Failed := True;
-      SuppressibleMsgBox('WGDSS was copied but its service is not running.' + #13#10#13#10 + Problem,
+      SuppressibleMsgBox('WGDSS was installed but does not work yet.' + #13#10#13#10 + Problem + #13#10 +
+        'It tries again every minute. Run this installer again after correcting the problem.',
         mbCriticalError, MB_OK, IDOK);
     end;
 end;

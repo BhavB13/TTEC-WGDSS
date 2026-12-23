@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import shutil
 import sqlite3
@@ -14,6 +15,7 @@ from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 
+from app.core.files import write_whole
 from app.database.engine import engine
 from app.server import backup
 
@@ -30,6 +32,7 @@ class SchemaProblem(RuntimeError):
 def prepare() -> None:
     path = backup.database_path()
     path.parent.mkdir(parents=True, exist_ok=True)
+    earlier = _undo_unfinished(path)
     config = Config()
     config.set_main_option("script_location", str(SCRIPTS).replace("%", "%%"))
     scripts = ScriptDirectory.from_config(config)
@@ -37,7 +40,9 @@ def prepare() -> None:
         present = MigrationContext.configure(connection).get_current_revision()
         used = bool(engine.dialect.get_table_names(connection))
     engine.dispose()
+    marker = path.with_name(backup.UPGRADING)
     if present == scripts.get_current_head():
+        marker.unlink(missing_ok=True)
         return
     if present is None and used:
         raise SchemaProblem("The database was not made by WGDSS's installer or launcher")
@@ -46,17 +51,51 @@ def prepare() -> None:
             "The database was made by a newer WGDSS. Install that version again, "
             "or restore the backup made before the upgrade"
         )
-    copy = backup.make("upgrade") if present else None
+    # A second try uses the backup of the first. Otherwise a fault that stays would
+    # fill the disk and push out the backups worth having.
+    copy = earlier or (backup.make("upgrade") if present else None)
+    write_whole(marker, json.dumps({"backup": str(copy) if copy else None}).encode())
     try:
         command.upgrade(config, "head")
-    except Exception:
+    except Exception as exc:
         engine.dispose()
-        if copy is not None:
-            # Half-finished changes would stop the next try as well.
-            _put_back(copy, path)
-        raise
+        _undo_unfinished(path)
+        raise SchemaProblem(
+            f"The database could not be brought up to date ({type(exc).__name__}: {exc}). "
+            "It is back as it was before"
+        ) from exc
     engine.dispose()
+    marker.unlink()
     logger.info("Database brought up to date")
+
+
+def _undo_unfinished(path: Path) -> Path | None:
+    """Undo an upgrade that failed or was cut short, for example by a power failure.
+
+    Half-finished changes would stop the next try as well. The marker stays until an
+    upgrade succeeds or proves unnecessary, so being cut short here is harmless too.
+    Returns the backup that was put back.
+    """
+
+    marker = path.with_name(backup.UPGRADING)
+    if not marker.exists():
+        return None
+    name = json.loads(marker.read_text("utf-8"))["backup"]
+    if name is None:
+        # The database was new and held nothing yet.
+        for ending in ("-wal", "-shm", ""):
+            path.with_name(path.name + ending).unlink(missing_ok=True)
+        marker.unlink()
+        return None
+    try:
+        _put_back(Path(name), path)
+    except (OSError, KeyError, sqlite3.Error, zipfile.BadZipFile) as exc:
+        raise SchemaProblem(
+            f"An upgrade was cut short, and its backup {name} cannot be used ({exc}). "
+            "Restore another backup"
+        ) from exc
+    logger.warning("An unfinished upgrade was undone")
+    return Path(name)
 
 
 def _put_back(copy: Path, path: Path) -> None:

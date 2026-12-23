@@ -6,10 +6,13 @@ import asyncio
 import contextlib
 import logging
 import os
+import secrets
+import select
 import signal
 import socket
 import ssl
 import threading
+import time
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -17,13 +20,12 @@ import uvicorn
 
 from app.access.accounts import AccountStore
 from app.core.config import DATA_DIR, settings
-from app.server import backup, certificate, schema
+from app.server import backup, certificate, schema, startup
 from app.server.exits import FAILED, RESTART, STOPPED, SUPERVISED
 
 logger = logging.getLogger(__name__)
-
-
-
+# Lets a page tell a WGDSS that has started again from the one before it.
+INSTANCE = secrets.token_hex(8)
 
 
 @dataclass
@@ -100,12 +102,17 @@ def serve() -> int:
 
     try:
         with only_one():
-            schema.prepare()
-            return asyncio.run(_serve())
+            startup.tell(startup.STARTING)
+            try:
+                if backup.finish_restore():
+                    return RESTART  # its settings are read at the start
+                schema.prepare()
+                return asyncio.run(_serve())
+            except Exception as exc:
+                logger.exception("WGDSS could not start")
+                startup.tell(startup.FAILED, str(exc) or type(exc).__name__)
     except AlreadyRunning as exc:
         logger.error("%s", exc)
-    except Exception:
-        logger.exception("WGDSS could not start")
     return FAILED
 
 
@@ -121,28 +128,38 @@ async def _serve() -> int:
     try:
         listener = _listen("127.0.0.1", settings.HTTP_PORT)
     except OSError as exc:
-        logger.error("Port %s is taken by another program (%s)", settings.HTTP_PORT, exc)
+        problem = f"Port {settings.HTTP_PORT} is taken by another program ({exc})"
+        logger.error("%s", problem)
+        startup.tell(startup.FAILED, problem)
         return FAILED
     main = asyncio.create_task(local.serve(sockets=[listener]))
     shared = asyncio.create_task(_serve_others(app))
     copies = asyncio.create_task(backup.keep_backups())
     stopping = asyncio.create_task(_stop.wait())
+    ready = asyncio.create_task(_tell_when_ready(local))
     await asyncio.wait({main, stopping}, return_when=asyncio.FIRST_COMPLETED)
 
     failed = not stopping.done()
-    for task in (copies, stopping):
+    for task in (copies, stopping, ready):
         task.cancel()
     # The encrypted address goes first, because the other one owns the shared work.
     _others.should_exit = True
     if not _others.started:
         shared.cancel()
-    await asyncio.gather(shared, copies, stopping, return_exceptions=True)
+    await asyncio.gather(shared, copies, stopping, ready, return_exceptions=True)
     local.should_exit = True
     await asyncio.gather(main, return_exceptions=True)
     if failed:
         logger.error("WGDSS stopped by itself")
+        startup.tell(startup.FAILED, "WGDSS stopped by itself. wgdss.log says why")
         return FAILED
     return RESTART if _restart else STOPPED
+
+
+async def _tell_when_ready(server: uvicorn.Server) -> None:
+    while not server.started:
+        await asyncio.sleep(0.1)
+    await asyncio.to_thread(startup.tell, startup.READY)
 
 
 class _NotStarted:
@@ -188,6 +205,30 @@ def _here():
     return backup.database_path().parent
 
 
+def _supervisor_is_there() -> bool:
+    """Look at the pipe without reading it.
+
+    On Windows a waiting read blocks everything else that touches the standard input.
+    Many libraries do so while they load, and then the whole program stands still.
+    """
+
+    if os.name == "nt":
+        import msvcrt
+
+        import pywintypes
+        import win32pipe
+
+        try:
+            win32pipe.PeekNamedPipe(msvcrt.get_osfhandle(0), 0)
+        except (OSError, pywintypes.error):
+            return False
+        return True
+    try:
+        return not select.select([0], [], [], 0)[0] or bool(os.read(0, 1))
+    except (OSError, ValueError):
+        return False
+
+
 def _watch_for_stop(loop: asyncio.AbstractEventLoop, stop: asyncio.Event) -> None:
     def tell(*_) -> None:
         with contextlib.suppress(RuntimeError):  # already finished
@@ -197,10 +238,8 @@ def _watch_for_stop(loop: asyncio.AbstractEventLoop, stop: asyncio.Event) -> Non
         # The supervisor holds the other end. It closes when the supervisor stops
         # or dies, so WGDSS never runs on alone.
         def wait() -> None:
-            with contextlib.suppress(OSError, ValueError):
-                # Not sys.stdin, whose lock would stop Python from ending normally.
-                while os.read(0, 1):
-                    pass
+            while _supervisor_is_there():
+                time.sleep(0.25)
             tell()
 
         threading.Thread(target=wait, daemon=True, name="supervisor-watch").start()

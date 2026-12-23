@@ -128,19 +128,36 @@ def close_firewall() -> None:
 
 
 def start() -> None:
+    """Start the service, and wait until WGDSS really answers."""
+
+    from app.server import startup
+
+    if _state() == _RUNNING and (found := startup.read()) and found.state == startup.READY:
+        return
+    startup.forget()
     _run("sc.exe", "start", NAME, allowed=(0, 1056))
+    problem = startup.wait()
+    if problem:
+        raise SetupProblem(problem)
+
+
+# Windows' own numbers for the state of a service.
+_STOPPED, _RUNNING = 1, 4
+
+
+def _state() -> int:
+    import win32serviceutil
+
+    return win32serviceutil.QueryServiceStatus(NAME)[1]
 
 
 def stop(seconds: float = 45) -> None:
     if not service_exists():
         return
-    import win32service
-    import win32serviceutil
-
-    if win32serviceutil.QueryServiceStatus(NAME)[1] != win32service.SERVICE_STOPPED:
+    if _state() != _STOPPED:
         _run("sc.exe", "stop", NAME, allowed=(0, 1061, 1062))
     until = time.monotonic() + seconds
-    while win32serviceutil.QueryServiceStatus(NAME)[1] != win32service.SERVICE_STOPPED:
+    while _state() != _STOPPED:
         if time.monotonic() > until:
             raise SetupProblem("The WGDSS service did not stop")
         time.sleep(0.5)

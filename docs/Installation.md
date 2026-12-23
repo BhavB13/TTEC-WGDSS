@@ -89,6 +89,11 @@ server's computer account permission to write.
 Passwords and keys for SCADA and weather are not in backups. Enter them again after
 restoring on a new server.
 
+After a restore everyone signs in again. If the backup reads SCADA from another address
+than the present settings, WGDSS removes the saved SCADA password and stops collecting
+until you enter the password for that address. A restore cut short by a power failure is
+finished at the next start.
+
 To put one back, open a command prompt as administrator:
 
 ```
@@ -102,10 +107,12 @@ The replaced database is kept beside the new one.
 
 ## Upgrade and remove
 
-Run the newer installer over the old one. It backs up the database first, keeps all
-data and settings, and takes about a minute. If the database cannot be brought up to
-date, WGDSS puts the old one back and does not start; `wgdss.log` says why. To return
-to an older version, install it and restore the backup named `wgdss-upgrade-...`.
+Run the newer installer over the old one. It backs up the database first if that has
+to change, keeps all data and settings, and says so if WGDSS does not work
+afterwards. If the database cannot be brought up to date, or the upgrade is cut
+short, WGDSS puts the old one back. The installer shows the reason, and WGDSS tries
+again every minute until it is corrected. To return to an older version, install it
+and restore the backup named `wgdss-upgrade-...`.
 
 Remove WGDSS under **Installed apps** in Windows. The data folder stays until you
 delete it.
@@ -114,7 +121,7 @@ delete it.
 
 | You see | Do this |
 |---|---|
-| No page on the server | Check the WGDSS service in Windows Services, then `service.log` |
+| No page on the server | Run `WGDSS start` in a command prompt as administrator. It gives the reason |
 | The server works, others do not | Check the address under **This program**, port 8443 and the firewall |
 | SCADA down | System tab, **SCADA connection**, gives the reason |
 | No forecast | System tab, **Forecast model**, gives the reason |
@@ -139,7 +146,8 @@ to clean readings, and `LOG_LEVEL`.
 ## Building the installer
 
 GitHub builds it on every change and tests it on a clean Windows server: install,
-first run, crash, backup and restore, upgrade, removal and return. Download it from
+first run, crash, a taken port, backup and restore, upgrades that work and fail,
+removal and return. Download it from
 the **WGDSS installer** run under **Actions**.
 
 To build it yourself, install Python 3.12, Node.js 22 and Inno Setup 6, then:

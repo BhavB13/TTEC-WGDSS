@@ -241,6 +241,7 @@ export type SettingValue = string | number | boolean;
 export type SettingValues = Record<string, SettingValue>;
 export interface SettingsView {
   values: SettingValues;
+  instance: string;
   secrets_set: Record<string, boolean>;
   fixed: string[];
   tags: Record<FieldName, string>;

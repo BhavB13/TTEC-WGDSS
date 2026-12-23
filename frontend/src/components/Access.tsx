@@ -1,12 +1,14 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 
-import { SIGNED_OUT, changePassword, getAccess, setUp, signIn, signOut } from "../lib/api";
+import { REFUSED, SIGNED_OUT, changePassword, getAccess, setUp, signIn, signOut } from "../lib/api";
 import { MeContext, ROLE, useMe } from "../lib/me";
 import type { AccessState, Me } from "../lib/types";
 import { Mark } from "./Mark";
 
 const RETRY_MS = 3_000;
 const MIN_PASSWORD = 10;
+/** What a person may do shrinks after a shift, also on a screen nobody touches. */
+const REFRESH_MS = 60_000;
 
 /** Shows the screens only to someone who has signed in. */
 export function Gate({ children }: { children: ReactNode }) {
@@ -48,6 +50,30 @@ export function Gate({ children }: { children: ReactNode }) {
     window.addEventListener(SIGNED_OUT, end);
     return () => window.removeEventListener(SIGNED_OUT, end);
   }, []);
+
+  const present = Boolean(access?.person);
+  useEffect(() => {
+    if (!present) return;
+    let current = true;
+    let latest = 0;
+    const refresh = () => {
+      const mine = (latest += 1);
+      getAccess()
+        .then(({ person }) => {
+          if (!current || mine !== latest) return;
+          if (!person) setEnded(true);
+          setMe(person);
+        })
+        .catch(() => undefined); // the top bar already says that contact is lost
+    };
+    const timer = window.setInterval(refresh, REFRESH_MS);
+    window.addEventListener(REFUSED, refresh);
+    return () => {
+      current = false;
+      window.clearInterval(timer);
+      window.removeEventListener(REFUSED, refresh);
+    };
+  }, [present]);
 
   if (access?.person)
     return (
@@ -212,6 +238,16 @@ export function AccountMenu() {
   const { me, setMe } = useMe();
   const [open, setOpen] = useState(false);
   const [changing, setChanging] = useState(false);
+  const leaving = useSend(async () => {
+    try {
+      await signOut();
+    } catch {
+      throw new Error(
+        "You are still signed in, because the WGDSS server did not answer. Try again before you leave",
+      );
+    }
+    setMe(null);
+  });
   return (
     <details className="menu" onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary>{me.name}</summary>
@@ -229,13 +265,14 @@ export function AccountMenu() {
             Change my password
           </button>
         )}
-        <button
-          type="button"
-          className="plain"
-          onClick={() => void signOut().finally(() => setMe(null))}
-        >
-          Sign out
-        </button>
+        <form onSubmit={leaving.send}>
+          <button type="submit" className="plain" disabled={leaving.busy}>
+            Sign out
+          </button>
+          <div role="alert">
+            {leaving.problem ? <Mark tone="critical">{leaving.problem}</Mark> : null}
+          </div>
+        </form>
       </div>
     </details>
   );

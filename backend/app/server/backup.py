@@ -13,6 +13,8 @@ import os
 import re
 import shutil
 import sqlite3
+import threading
+import time
 import zipfile
 from contextlib import closing
 from dataclasses import dataclass
@@ -21,12 +23,16 @@ from pathlib import Path
 
 from app.core import editable
 from app.core.config import DATA_DIR, settings
+from app.core.files import write_whole
 from app.telemetry.clock import to_local, utc_now
 
 logger = logging.getLogger(__name__)
 
 DATABASE_NAME = "wgdss.db"
 SETTINGS_NAME = "settings.json"
+KEEP_AS = "keep-as.txt"
+STAGING, READY = "restore-unfinished", "restore-ready"
+UPGRADING = "upgrading.json"
 KEEP = {"daily": 14, "upgrade": 3}
 QUIET_HOUR = 3
 _NAME = re.compile(r"wgdss-(daily|upgrade)-(\d{8}-\d{6})\.zip")
@@ -42,6 +48,8 @@ class BackupHealth:
 
 
 health = BackupHealth()
+# The nightly backup and one asked for by hand must not share files.
+_one_at_a_time = threading.Lock()
 
 
 def database_path() -> Path:
@@ -70,15 +78,21 @@ def existing(kind: str = "daily") -> list[tuple[datetime, Path]]:
 
 
 def make(kind: str = "daily") -> Path:
-    source, now = database_path(), utc_now()
+    with _one_at_a_time:
+        return _make(kind)
+
+
+def _make(kind: str) -> Path:
+    source = database_path()
     try:
         folder().mkdir(parents=True, exist_ok=True)
+        _clear_leftovers(source)
         size = source.stat().st_size
         if shutil.disk_usage(source.parent).free < 2 * size + 100_000_000:
             raise BackupProblem("There is not enough free disk space for a backup")
         copy = source.with_name(f"backup-{os.getpid()}.tmp")
-        target = folder() / f"wgdss-{kind}-{now:%Y%m%d-%H%M%S}.zip"
-        unfinished = target.with_suffix(".part")
+        target = _free_name(kind)
+        unfinished = target.with_suffix(f".{os.getpid()}.part")
         try:
             copy.unlink(missing_ok=True)
             with closing(sqlite3.connect(source)) as old, closing(sqlite3.connect(copy)) as new:
@@ -103,6 +117,24 @@ def make(kind: str = "daily") -> Path:
     return target
 
 
+def _free_name(kind: str) -> Path:
+    at = utc_now()
+    while True:
+        target = folder() / f"wgdss-{kind}-{at:%Y%m%d-%H%M%S}.zip"
+        if not target.exists():
+            return target
+        at += timedelta(seconds=1)
+
+
+def _clear_leftovers(source: Path) -> None:
+    """A backup cut short by a power failure leaves a file as big as the database."""
+
+    old = time.time() - 24 * 3600
+    for path in [*source.parent.glob("backup-*.tmp"), *folder().glob("wgdss-*.part")]:
+        if path.stat().st_mtime < old:
+            path.unlink(missing_ok=True)
+
+
 def _settings_without_secrets() -> dict[str, object]:
     if DATA_DIR is None:
         return {}
@@ -121,47 +153,97 @@ def _check(path: Path) -> None:
             raise BackupProblem("The file does not hold a WGDSS database")
 
 
-def restore(archive: Path) -> Path | None:
-    """Put a backup in place. WGDSS must be stopped. Returns where the old data went."""
+@dataclass(frozen=True)
+class Restored:
+    kept: Path | None  # where the replaced database went
+    scada_password_forgotten: bool
+
+
+def restore(archive: Path) -> Restored:
+    """Put a backup in place. WGDSS must be stopped.
+
+    Everything is made ready in a folder of its own first. Giving that folder its
+    final name is the point of no return: from then on ``finish_restore`` completes
+    the work, at the next start if need be.
+    """
 
     target = database_path()
     target.parent.mkdir(parents=True, exist_ok=True)
-    incoming = target.with_name("restore.tmp")
+    staging = target.with_name(STAGING)
     try:
+        finish_restore()
+        shutil.rmtree(staging, ignore_errors=True)
+        staging.mkdir()
         with zipfile.ZipFile(archive) as file:
-            with file.open(DATABASE_NAME) as packed, open(incoming, "wb") as out:
+            with file.open(DATABASE_NAME) as packed, open(staging / DATABASE_NAME, "wb") as out:
                 shutil.copyfileobj(packed, out, 1 << 20)
             saved = json.loads(file.read(SETTINGS_NAME))
-        _check(incoming)
-        kept = _set_aside(target)
-        os.replace(incoming, target)
+        if not isinstance(saved, dict):
+            raise BackupProblem("The backup's settings cannot be read")
+        _check(staging / DATABASE_NAME)
+        _end_sign_ins(staging / DATABASE_NAME)
+        forgotten = False
+        if DATA_DIR is not None:
+            joined, forgotten = editable.restored(saved)
+            write_whole(staging / SETTINGS_NAME, json.dumps(joined, indent=2).encode())
+        kept = f"wgdss-before-restore-{utc_now():%Y%m%d-%H%M%S}.db" if target.exists() else ""
+        write_whole(staging / KEEP_AS, kept.encode())
+        if kept:
+            _fold(target)
+        os.rename(staging, target.with_name(READY))
     except (OSError, KeyError, ValueError, sqlite3.Error, zipfile.BadZipFile) as exc:
         raise BackupProblem(f"Nothing was restored ({type(exc).__name__}: {exc})") from exc
     finally:
-        incoming.unlink(missing_ok=True)
-    if DATA_DIR is not None:
-        # Passwords and keys are not in a backup, so the present ones stay.
-        secrets = {k: v for k, v in editable.read_saved().items() if k in editable.SECRETS}
-        editable.write_saved({k: v for k, v in saved.items() if k in editable.NAMES} | secrets)
-    return kept
+        shutil.rmtree(staging, ignore_errors=True)
+    try:
+        finish_restore()
+    except OSError as exc:
+        raise BackupProblem(
+            f"The restore is not finished ({exc}). WGDSS finishes it when it starts"
+        ) from exc
+    return Restored(target.with_name(kept) if kept else None, forgotten)
 
 
-def _set_aside(target: Path) -> Path | None:
-    if not target.exists():
-        return None
-    # Fold the write-ahead file in, so that one file holds everything.
+def finish_restore() -> bool:
+    """Complete a restore that was made ready. Every step may be done twice."""
+
+    target = database_path()
+    ready = target.with_name(READY)
+    if not ready.is_dir():
+        return False
+    # The database it would put back is being replaced.
+    target.with_name(UPGRADING).unlink(missing_ok=True)
+    if (ready / DATABASE_NAME).exists():
+        kept = (ready / KEEP_AS).read_text("utf-8")
+        for ending in ("-wal", "-shm", ""):
+            old = target.with_name(target.name + ending)
+            if old.exists():
+                os.replace(old, target.with_name(kept + ending))
+        os.replace(ready / DATABASE_NAME, target)
+    if DATA_DIR is not None and (ready / SETTINGS_NAME).exists():
+        write_whole(DATA_DIR / SETTINGS_NAME, (ready / SETTINGS_NAME).read_bytes())
+    shutil.rmtree(ready)
+    logger.info("A backup was put in place")
+    return True
+
+
+def _end_sign_ins(path: Path) -> None:
+    """Someone signed out since the backup must not be signed in again by it."""
+
+    with closing(sqlite3.connect(path)) as database:
+        if database.execute("SELECT 1 FROM sqlite_master WHERE name = 'sign_ins'").fetchone():
+            database.execute("DELETE FROM sign_ins")
+            database.commit()
+
+
+def _fold(target: Path) -> None:
+    """Fold the write-ahead file in, so that one file holds everything."""
+
     try:
         with closing(sqlite3.connect(target)) as database:
             database.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     except sqlite3.DatabaseError:
         logger.warning("The present database is damaged. It is kept as it is")
-    kept = target.with_name(f"wgdss-before-restore-{utc_now():%Y%m%d-%H%M%S}.db")
-    os.replace(target, kept)
-    for ending in ("-wal", "-shm"):
-        extra = target.with_name(target.name + ending)
-        if extra.exists():
-            os.replace(extra, kept.with_name(kept.name + ending))
-    return kept
 
 
 def due(now: datetime) -> bool:
