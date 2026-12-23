@@ -74,10 +74,11 @@ def _do(chosen: argparse.Namespace) -> int:
 
 def _run() -> int:
     from app.core.config import settings
+    from app.server import startup
     from app.server.supervisor import Supervisor
 
     program = [sys.executable] if FROZEN else [sys.executable, "-m", "app.server"]
-    supervisor = Supervisor([*program, "serve"])
+    supervisor = Supervisor([*program, "serve"], startup.ended)
     print(f"WGDSS opens at http://127.0.0.1:{settings.HTTP_PORT}. Press Ctrl+C to stop it.")
     try:
         supervisor.run()

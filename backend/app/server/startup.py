@@ -43,6 +43,14 @@ def forget() -> None:
     _path().unlink(missing_ok=True)
 
 
+def ended() -> None:
+    """The process that answered is gone. What it said no longer holds."""
+
+    found = read()
+    if found and found.state == READY:
+        tell(STARTING)
+
+
 def read() -> Startup | None:
     try:
         return Startup(**json.loads(_path().read_text("utf-8")))

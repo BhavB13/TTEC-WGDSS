@@ -21,6 +21,8 @@ SECRETS = frozenset({"SCADA_API_TOKEN", "SCADA_API_PASSWORD", "OPEN_METEO_API_KE
 # A saved password goes only where it was meant to go.
 _SCADA_DESTINATION = ("SCADA_API_URL", "SCADA_API_ALLOW_INSECURE_HTTP", "SCADA_API_CA_CERT_PATH")
 _SCADA_SECRETS = ("SCADA_API_TOKEN", "SCADA_API_PASSWORD")
+# Not on the page, but about the grid rather than about one server.
+OPERATIONAL = frozenset({"TELEMETRY_RULES_JSON"})
 
 Text = Field(max_length=500)
 Name = Field(min_length=1, max_length=100)
@@ -172,23 +174,35 @@ def _place(name: str, value: object) -> object:
 
 
 def restored(saved: dict[str, object]) -> tuple[dict[str, object], bool]:
-    """Settings from a backup, joined with the passwords and keys kept here.
+    """Settings from a backup, joined with what belongs to this server.
 
-    The second value says whether the SCADA password was left out because the backup
-    reads from another place. Collecting then waits until it is typed again.
+    Passwords, ports and certificates stay as they are here. The second value says
+    whether the SCADA password was left out because the backup reads from another
+    place. Collecting then waits until an administrator turns it on.
     """
 
+    def effective(values: dict[str, object], name: str) -> object:
+        # The computer's environment wins over the file, as in config.py.
+        return os.environ.get(name, values.get(name, Settings.model_fields[name].default))
+
     def places(values: dict[str, object]) -> list[object]:
-        return [
-            _place(name, values.get(name, Settings.model_fields[name].default))
-            for name in _SCADA_DESTINATION
-        ]
+        return [_place(name, effective(values, name)) for name in _SCADA_DESTINATION]
 
     here = read_saved()
-    joined = {name: value for name, value in saved.items() if name in NAMES}
-    joined |= {name: value for name, value in here.items() if name in SECRETS}
-    forgotten = places(saved) != places(here) and any(here.get(name) for name in _SCADA_SECRETS)
+    joined = {name: v for name, v in here.items() if name not in NAMES or name in SECRETS}
+    joined |= {
+        name: v
+        for name, v in saved.items()
+        if name in OPERATIONAL or (name in NAMES and name not in SECRETS)
+    }
+    secret = any(effective(here, name) for name in _SCADA_SECRETS)
+    forgotten = secret and places(saved) != places(here)
     if forgotten:
+        if "SCADA_API_ENABLED" in os.environ:
+            raise SettingsProblem(
+                "This backup reads SCADA from another address, and collecting is turned on "
+                "by the server's environment. Remove SCADA_API_ENABLED there first"
+            )
         for name in _SCADA_SECRETS:
             joined.pop(name, None)
         joined["SCADA_API_ENABLED"] = False

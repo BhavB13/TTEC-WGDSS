@@ -104,7 +104,7 @@ export const getProgram = () => request<ProgramStatus>("/admin/status");
 export const backUpNow = () => post<ProgramStatus>("/admin/backup", {});
 export const getSettings = () => request<SettingsView>("/admin/settings");
 export const saveSettings = (changes: SettingValues) =>
-  post<{ changed: string[]; restarting: boolean }>(
+  post<{ instance: string; changed: string[]; restarting: boolean }>(
     "/admin/settings",
     { changes },
     undefined,

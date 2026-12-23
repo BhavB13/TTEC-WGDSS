@@ -177,11 +177,10 @@ with sqlite3.connect(backup.database_path()) as db:
     Assert ((Invoke-Database $look) -eq "$readings ea773b7eb8f3") "The old database is back as it was"
     $made = @(Get-ChildItem "$data\backups\wgdss-upgrade-*.zip").Count
     Invoke-Database @"
-import json, sqlite3
+import sqlite3
 from app.server import backup
 with sqlite3.connect(backup.database_path()) as db:
     db.execute('DROP TABLE accounts')
-backup.database_path().with_name('upgrading.json').unlink()
 print('ready')
 "@ | Out-Null
     Assert ((Invoke-Setup $Installer "real-upgrade") -eq 0) "The upgrade works once the fault is gone"

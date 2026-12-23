@@ -126,6 +126,21 @@ it("asks for the password when the server refuses, and keeps the draft", async (
   expect(screen.getByLabelText("Draft")).toHaveValue("2 units at 18:00");
 });
 
+it("does not hand an unfinished plan to someone else", async () => {
+  answers["GET /access/state"] = state({ person: BOSS });
+  answers["POST /plan"] = [403, { detail: "no" }];
+  render(
+    <Gate>
+      <Draft />
+    </Gate>,
+  );
+  await userEvent.type(await screen.findByLabelText("Draft"), "2 units at 18:00");
+  // Another tab of the same browser signed in as another person.
+  answers["GET /access/state"] = state({ person: { ...BOSS, username: "other" } });
+  await act(() => savePlan({ replaces: 0, actions: [], note: "" }).catch(() => undefined));
+  await waitFor(() => expect(screen.getByLabelText("Draft")).toHaveValue(""));
+});
+
 const VIEW: SettingsView = {
   values: {
     SCADA_API_ENABLED: false,
@@ -157,7 +172,7 @@ const VIEW: SettingsView = {
 it("tests and saves only what was changed", async () => {
   answers["GET /admin/settings"] = [200, VIEW];
   answers["POST /admin/settings/test-scada"] = [422, { detail: "SCADA API answered HTTP 401" }];
-  answers["PUT /admin/settings"] = [200, { changed: ["x"], restarting: false }];
+  answers["PUT /admin/settings"] = [200, { instance: "second", changed: ["x"], restarting: false }];
   render(<Settings now={Date.now()} />);
   await userEvent.type(await screen.findByLabelText(/^Address/), "https://scada.example/r");
   await userEvent.selectOptions(screen.getByLabelText("How WGDSS signs in to it"), "bearer");
@@ -195,13 +210,15 @@ it("tests and saves only what was changed", async () => {
 
 it("waits for the new WGDSS, not an answer from the old one", async () => {
   answers["GET /admin/settings"] = [200, VIEW];
-  answers["PUT /admin/settings"] = [200, { changed: ["x"], restarting: true }];
+  answers["PUT /admin/settings"] = [200, { instance: "second", changed: ["x"], restarting: true }];
   render(<Settings now={Date.now()} />);
   await userEvent.type(await screen.findByLabelText(/^Address/), "https://scada.example/r");
   await userEvent.click(screen.getByRole("button", { name: "Save and restart WGDSS" }));
+  // Someone else restarted WGDSS since this page was opened, and that one still answers.
+  answers["GET /admin/settings"] = [200, { ...VIEW, instance: "second" }];
   const reads = () => asked.filter((item) => item.method === "GET").length;
   await waitFor(() => expect(reads()).toBeGreaterThan(2), { timeout: 5_000 });
   expect(screen.queryByText("Saved and in use")).toBeNull();
-  answers["GET /admin/settings"] = [200, { ...VIEW, instance: "second" }];
+  answers["GET /admin/settings"] = [200, { ...VIEW, instance: "third" }];
   expect(await screen.findByText("Saved and in use", {}, { timeout: 5_000 })).toBeInTheDocument();
 }, 15_000);

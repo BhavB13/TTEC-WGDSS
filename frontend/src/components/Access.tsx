@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useState, type FormEvent, type ReactNode } from "react";
 
 import { REFUSED, SIGNED_OUT, changePassword, getAccess, setUp, signIn, signOut } from "../lib/api";
 import { MeContext, ROLE, useMe } from "../lib/me";
@@ -77,7 +77,10 @@ export function Gate({ children }: { children: ReactNode }) {
 
   if (access?.person)
     return (
-      <MeContext.Provider value={{ me: access.person, setMe }}>{children}</MeContext.Provider>
+      <MeContext.Provider value={{ me: access.person, setMe }}>
+        {/* Someone else starts afresh, not with another person's unfinished plan. */}
+        <Fragment key={access.person.username}>{children}</Fragment>
+      </MeContext.Provider>
     );
   return (
     <main className="gate">

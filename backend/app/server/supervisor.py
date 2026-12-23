@@ -7,6 +7,7 @@ import os
 import subprocess
 import threading
 import time
+from collections.abc import Callable
 
 from app.server.exits import RESTART, SUPERVISED
 
@@ -19,8 +20,9 @@ SETTLED_SECONDS = 120
 
 
 class Supervisor:
-    def __init__(self, command: list[str]) -> None:
+    def __init__(self, command: list[str], ended: Callable[[], None] = lambda: None) -> None:
         self.command = command
+        self._ended = ended  # called each time WGDSS ends
         self._stop = threading.Event()
 
     def stop(self) -> None:
@@ -62,4 +64,5 @@ class Supervisor:
                 logger.error("WGDSS did not finish in time and was ended")
                 child.kill()
                 child.wait()
+            self._ended()
         return child.returncode

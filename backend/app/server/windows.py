@@ -132,9 +132,10 @@ def start() -> None:
 
     from app.server import startup
 
-    if _state() == _RUNNING and (found := startup.read()) and found.state == startup.READY:
-        return
-    startup.forget()
+    found = startup.read()
+    # An earlier answer says nothing about this start.
+    if _state() != _RUNNING or (found and found.state == startup.FAILED):
+        startup.forget()
     _run("sc.exe", "start", NAME, allowed=(0, 1056))
     problem = startup.wait()
     if problem:
@@ -179,6 +180,7 @@ def run_as_service() -> None:
     import win32service
     import win32serviceutil
 
+    from app.server import startup
     from app.server.supervisor import Supervisor
 
     class Service(win32serviceutil.ServiceFramework):
@@ -187,7 +189,7 @@ def run_as_service() -> None:
 
         def __init__(self, args) -> None:
             super().__init__(args)
-            self.supervisor = Supervisor([sys.executable, "serve"])
+            self.supervisor = Supervisor([sys.executable, "serve"], startup.ended)
 
         def SvcStop(self) -> None:
             self.ReportServiceStatus(win32service.SERVICE_STOP_PENDING, waitHint=30_000)

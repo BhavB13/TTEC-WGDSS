@@ -44,7 +44,7 @@ Name: "{autoprograms}\WGDSS"; Filename: "{app}\WGDSS.url"; IconFilename: "{app}\
 Type: files; Name: "{app}\WGDSS.url"
 
 [Run]
-Filename: "http://127.0.0.1:8080/"; Description: "Open WGDSS"; Flags: postinstall shellexec skipifsilent nowait
+Filename: "http://127.0.0.1:8080/"; Description: "Open WGDSS"; Flags: postinstall shellexec skipifsilent nowait; Check: Works
 
 [Code]
 var
@@ -115,6 +115,21 @@ begin
         'It tries again every minute. Run this installer again after correcting the problem.',
         mbCriticalError, MB_OK, IDOK);
     end;
+end;
+
+function Works(): Boolean;
+begin
+  Result := not Failed;
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if (CurPageID = wpFinished) and Failed then
+  begin
+    WizardForm.RunList.Visible := False;
+    WizardForm.FinishedLabel.Caption := 'WGDSS was installed but does not work yet.' + #13#10#13#10 +
+      'Correct the problem that was shown, then run this installer again.';
+  end;
 end;
 
 function GetCustomSetupExitCode: Integer;

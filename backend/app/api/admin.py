@@ -55,6 +55,7 @@ class SettingsChange(BaseModel):
 
 
 class Kept(BaseModel):
+    instance: str
     changed: list[str]
     restarting: bool
 
@@ -133,7 +134,11 @@ async def change_settings(person: Admin, change: SettingsChange) -> Kept:
         await asyncio.to_thread(
             AccountStore().note, person.name, "Changed settings: " + ", ".join(changed)
         )
-    return Kept(changed=changed, restarting=bool(changed) and run.restart_soon())
+    return Kept(
+        instance=run.INSTANCE,
+        changed=changed,
+        restarting=bool(changed) and run.restart_soon(),
+    )
 
 
 @router.post("/settings/test-scada", response_model=ScadaTest)

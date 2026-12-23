@@ -51,8 +51,8 @@ def prepare() -> None:
             "The database was made by a newer WGDSS. Install that version again, "
             "or restore the backup made before the upgrade"
         )
-    # A second try uses the backup of the first. Otherwise a fault that stays would
-    # fill the disk and push out the backups worth having.
+    # A second try on the same database uses the backup of the first. Otherwise a
+    # fault that stays would push out the backups worth having.
     copy = earlier or (backup.make("upgrade") if present else None)
     write_whole(marker, json.dumps({"backup": str(copy) if copy else None}).encode())
     try:
@@ -72,30 +72,40 @@ def prepare() -> None:
 def _undo_unfinished(path: Path) -> Path | None:
     """Undo an upgrade that failed or was cut short, for example by a power failure.
 
-    Half-finished changes would stop the next try as well. The marker stays until an
-    upgrade succeeds or proves unnecessary, so being cut short here is harmless too.
-    Returns the backup that was put back.
+    Half-finished changes would stop the next try as well. This happens once: after
+    it, the database may be repaired or used again, and that must not be undone.
+    Returns the backup if the database is still exactly as that backup.
     """
 
     marker = path.with_name(backup.UPGRADING)
     if not marker.exists():
         return None
-    name = json.loads(marker.read_text("utf-8"))["backup"]
-    if name is None:
+    noted = json.loads(marker.read_text("utf-8"))
+    if noted["backup"] is None:
         # The database was new and held nothing yet.
         for ending in ("-wal", "-shm", ""):
             path.with_name(path.name + ending).unlink(missing_ok=True)
         marker.unlink()
         return None
+    copy = Path(noted["backup"])
+    if "undone" in noted:
+        return copy if noted["undone"] == _state(path) and copy.exists() else None
     try:
-        _put_back(Path(name), path)
+        _put_back(copy, path)
     except (OSError, KeyError, sqlite3.Error, zipfile.BadZipFile) as exc:
         raise SchemaProblem(
-            f"An upgrade was cut short, and its backup {name} cannot be used ({exc}). "
+            f"An upgrade was cut short, and its backup {copy} cannot be used ({exc}). "
             "Restore another backup"
         ) from exc
+    write_whole(marker, json.dumps({"backup": str(copy), "undone": _state(path)}).encode())
     logger.warning("An unfinished upgrade was undone")
-    return Path(name)
+    return copy
+
+
+def _state(path: Path) -> list[int]:
+    found = path.stat()
+    log = path.with_name(path.name + "-wal")
+    return [found.st_size, found.st_mtime_ns, log.stat().st_size if log.exists() else 0]
 
 
 def _put_back(copy: Path, path: Path) -> None:

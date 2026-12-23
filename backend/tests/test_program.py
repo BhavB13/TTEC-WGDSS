@@ -214,12 +214,51 @@ def test_a_restore_never_joins_a_password_with_another_address(data):
     }
 
 
+def test_a_restore_knows_of_passwords_set_on_the_server_computer(data, monkeypatch):
+    make_database(data / "wgdss.db")
+    editable.write_saved({"SCADA_API_URL": "https://old.example/r", "SCADA_API_ENABLED": True})
+    made = backup.make()
+    editable.write_saved({"SCADA_API_URL": "https://new.example/r", "SCADA_API_ENABLED": True})
+    monkeypatch.setenv("SCADA_API_TOKEN", "from-the-server")
+    monkeypatch.setenv("SCADA_API_ENABLED", "true")
+    with pytest.raises(backup.BackupProblem, match="Remove SCADA_API_ENABLED"):
+        backup.restore(made)
+    assert editable.read_saved()["SCADA_API_URL"] == "https://new.example/r"
+    monkeypatch.delenv("SCADA_API_ENABLED")
+    assert backup.restore(made).scada_password_forgotten
+    assert editable.read_saved()["SCADA_API_ENABLED"] is False
+
+
+def test_a_restore_keeps_what_belongs_to_this_server(data):
+    make_database(data / "wgdss.db")
+    editable.write_saved(
+        {"HTTPS_PORT": 1, "TELEMETRY_RULES_JSON": "{}", "SCADA_API_POLL_SECONDS": 30}
+    )
+    made = backup.make()
+    here = {"HTTPS_PORT": 9443, "TLS_CERT_PATH": "C:/certificates/wgdss.pem"}
+    editable.write_saved({**here, "SCADA_API_POLL_SECONDS": 90})
+    backup.restore(made)
+    assert editable.read_saved() == {
+        **here, "TELEMETRY_RULES_JSON": "{}", "SCADA_API_POLL_SECONDS": 30
+    }
+
+
+def test_nothing_is_overwritten_within_one_second(data, monkeypatch):
+    monkeypatch.setattr(backup, "utc_now", lambda: datetime(2026, 6, 1, 7, 0, 0))
+    make_database(data / "wgdss.db", 1)
+    made = [backup.make(), backup.make()]
+    assert made[0] != made[1]
+    kept = [backup.restore(made[0]).kept, backup.restore(made[1]).kept]
+    assert kept[0] != kept[1] and all(values(path) == [1] for path in kept)
+
+
 def test_a_restore_cut_short_anywhere_is_finished_at_the_next_start(data, monkeypatch):
     """Fails at each file operation in turn. The data is never missing or mixed."""
 
     make_database(data / "wgdss.db", 1)
     editable.write_saved({"SCADA_API_POLL_SECONDS": 30})
     made = backup.make()
+    monkeypatch.setattr("app.core.files.time.sleep", lambda _: time.monotonic())
     real = {name: getattr(os, name) for name in ("replace", "rename")}
     finished = cut = 0
     for fail_at in range(1, 30):
@@ -233,7 +272,7 @@ def test_a_restore_cut_short_anywhere_is_finished_at_the_next_start(data, monkey
             def run(*args, **kwargs):
                 nonlocal calls
                 calls += 1
-                if calls == fail_at:
+                if calls >= fail_at:  # nothing works any more
                     raise PermissionError("cut short")
                 return real[name](*args, **kwargs)
 
@@ -344,6 +383,7 @@ command.upgrade(config, "5143bd6a90b8")
 with sqlite3.connect(backup.database_path()) as db:
     db.execute("INSERT INTO telemetry_raw (field, tag, observed_at, received_at, raw_value,"
                " raw_quality, unit, source) VALUES ('f','t','2026-01-01','2026-01-01','7','','','s')")
+db.close()
 """
 
 
@@ -361,14 +401,16 @@ def test_a_failed_upgrade_leaves_the_old_database(tmp_path):
 def fail(config, target):
     with sqlite3.connect(backup.database_path()) as db:
         db.execute("DROP TABLE telemetry_raw")
+    db.close()
     raise RuntimeError("half way")
 schema.command.upgrade = fail
 try:
     schema.prepare()
 except RuntimeError as exc:
     print(exc)
-with sqlite3.connect(backup.database_path()) as db:
-    print(db.execute("SELECT raw_value FROM telemetry_raw").fetchall())
+db = sqlite3.connect(backup.database_path())
+print(db.execute("SELECT raw_value FROM telemetry_raw").fetchall())
+db.close()
 """
     first, rows = in_new_process(script, tmp_path).split("\n")[:2]
     assert "half way" in first and "back as it was" in first
@@ -380,6 +422,34 @@ with sqlite3.connect(backup.database_path()) as db:
         assert database.execute("SELECT count(*) FROM accounts").fetchone() == (0,)
     assert len(list((tmp_path / "backups").glob("wgdss-upgrade-*.zip"))) == 1
     assert not (tmp_path / "upgrading.json").exists()
+
+
+def test_a_repair_after_a_failed_upgrade_is_not_undone(tmp_path):
+    script = OLD + """
+with sqlite3.connect(backup.database_path()) as db:
+    db.execute("CREATE TABLE accounts (in_the_way INTEGER)")
+"""
+    in_new_process(script, tmp_path)
+    again = """
+from app.server import schema
+try:
+    schema.prepare()
+except schema.SchemaProblem as exc:
+    print("failed", exc)
+"""
+    for _ in range(3):
+        assert "already exists" in in_new_process(again, tmp_path)
+    copies = tmp_path / "backups"
+    assert len(list(copies.glob("wgdss-upgrade-*.zip"))) == 1
+    with closing(sqlite3.connect(tmp_path / "wgdss.db")) as database:
+        database.execute("DROP TABLE accounts")
+        database.execute("UPDATE telemetry_raw SET raw_value = '8'")
+        database.commit()
+    assert "failed" not in in_new_process(again, tmp_path)
+    with closing(sqlite3.connect(tmp_path / "wgdss.db")) as database:
+        assert database.execute("SELECT raw_value FROM telemetry_raw").fetchall() == [("8",)]
+        assert database.execute("SELECT username FROM accounts").fetchall() == []
+    assert len(list(copies.glob("wgdss-upgrade-*.zip"))) == 2
 
 
 @pytest.mark.parametrize("old", [True, False])
@@ -412,13 +482,39 @@ schema.prepare()
 # -- starting --------------------------------------------------------------
 
 
+def test_a_report_gets_through_while_someone_reads_it(data):
+    from app.server import startup
+
+    done = threading.Event()
+
+    def read_all_the_time():
+        while not done.is_set():
+            startup.read()
+
+    readers = [threading.Thread(target=read_all_the_time) for _ in range(3)]
+    for reader in readers:
+        reader.start()
+    try:
+        for number in range(100):
+            startup.tell(startup.STARTING, str(number))
+            wait_for(lambda: (found := startup.read()) and found.problem == str(number), 1)
+    finally:
+        done.set()
+        for reader in readers:
+            reader.join()
+
+
 def test_a_start_is_reported_as_it_went(data, monkeypatch):
     from app.server import startup
 
     assert startup.wait(first=0) is not None  # no sign of life
     startup.tell(startup.STARTING)
     assert "in time" in startup.wait(first=0, longest=0)
+    startup.tell(startup.READY)
+    startup.ended()
+    assert startup.read().state == startup.STARTING  # the answer is gone with the process
     startup.tell(startup.FAILED, "Port 8080 is taken")
+    startup.ended()
     assert startup.wait() == "Port 8080 is taken"
     startup.forget()
     threading.Timer(0.5, startup.tell, [startup.READY]).start()
@@ -523,7 +619,8 @@ def test_wgdss_is_started_again_after_a_crash_or_new_settings(tmp_path, monkeypa
         "sys.stdin.read()\n"
         "log.write_text('stopped cleanly')\n"
     )
-    supervisor = Supervisor(child(tmp_path, body))
+    ends = []
+    supervisor = Supervisor(child(tmp_path, body), lambda: ends.append(1))
     thread = threading.Thread(target=supervisor.run)
     thread.start()
     wait_for(lambda: (tmp_path / "log").exists() and (tmp_path / "log").read_text() == "xxx")
@@ -531,6 +628,7 @@ def test_wgdss_is_started_again_after_a_crash_or_new_settings(tmp_path, monkeypa
     thread.join(20)
     assert not thread.is_alive()
     assert (tmp_path / "log").read_text() == "stopped cleanly"
+    assert len(ends) == 3
 
 
 def test_a_program_that_will_not_stop_is_ended(tmp_path, monkeypatch):

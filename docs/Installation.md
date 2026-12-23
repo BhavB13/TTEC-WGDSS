@@ -87,7 +87,8 @@ the same disk does not help when that disk fails. On a network share, give the
 server's computer account permission to write.
 
 Passwords and keys for SCADA and weather are not in backups. Enter them again after
-restoring on a new server.
+restoring on a new server. Ports and certificates also stay as they are on the server
+you restore to.
 
 After a restore everyone signs in again. If the backup reads SCADA from another address
 than the present settings, WGDSS removes the saved SCADA password and stops collecting

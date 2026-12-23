@@ -91,8 +91,7 @@ def _make(kind: str) -> Path:
         if shutil.disk_usage(source.parent).free < 2 * size + 100_000_000:
             raise BackupProblem("There is not enough free disk space for a backup")
         copy = source.with_name(f"backup-{os.getpid()}.tmp")
-        target = _free_name(kind)
-        unfinished = target.with_suffix(f".{os.getpid()}.part")
+        unfinished = folder() / f"wgdss-{kind}-{os.getpid()}.part"
         try:
             copy.unlink(missing_ok=True)
             with closing(sqlite3.connect(source)) as old, closing(sqlite3.connect(copy)) as new:
@@ -105,7 +104,7 @@ def _make(kind: str) -> Path:
             with zipfile.ZipFile(unfinished) as file:
                 if file.testzip() is not None:
                     raise BackupProblem("The backup could not be read back")
-            os.replace(unfinished, target)
+            target = _name(unfinished, kind)
         finally:
             copy.unlink(missing_ok=True)
             unfinished.unlink(missing_ok=True)
@@ -117,12 +116,28 @@ def _make(kind: str) -> Path:
     return target
 
 
-def _free_name(kind: str) -> Path:
+def _name(unfinished: Path, kind: str) -> Path:
+    """Give a finished backup its name, never one that is in use."""
+
     at = utc_now()
     while True:
         target = folder() / f"wgdss-{kind}-{at:%Y%m%d-%H%M%S}.zip"
-        if not target.exists():
-            return target
+        try:
+            if not target.exists():
+                # On Windows this refuses to replace a file made in the meantime.
+                os.rename(unfinished, target)
+                return target
+        except FileExistsError:
+            pass
+        at += timedelta(seconds=1)
+
+
+def _name_to_keep(target: Path) -> str:
+    at = utc_now()
+    while True:
+        name = f"wgdss-before-restore-{at:%Y%m%d-%H%M%S}.db"
+        if not target.with_name(name).exists():
+            return name
         at += timedelta(seconds=1)
 
 
@@ -186,7 +201,7 @@ def restore(archive: Path) -> Restored:
         if DATA_DIR is not None:
             joined, forgotten = editable.restored(saved)
             write_whole(staging / SETTINGS_NAME, json.dumps(joined, indent=2).encode())
-        kept = f"wgdss-before-restore-{utc_now():%Y%m%d-%H%M%S}.db" if target.exists() else ""
+        kept = _name_to_keep(target) if target.exists() else ""
         write_whole(staging / KEEP_AS, kept.encode())
         if kept:
             _fold(target)

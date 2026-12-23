@@ -165,10 +165,10 @@ export default function Settings({ now }: { now: number }) {
         const about = Object.entries(all).filter(([name]) => name.startsWith("SCADA_API_"));
         setTested(await testScada(Object.fromEntries(about)));
       } else {
-        const { restarting } = await saveSettings(changes());
+        const { restarting, instance } = await saveSettings(changes());
         if (restarting) {
           setMessage({ good: true, text: "Saved. WGDSS is starting again" });
-          await untilBack(view.instance);
+          await untilBack(instance);
         }
         await load();
         setMessage({ good: true, text: "Saved and in use" });
