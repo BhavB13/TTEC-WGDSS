@@ -50,7 +50,8 @@ and every version is kept. Saving fails if someone else saved first.
   combinations it searches step by step and may use slightly more.
 
 - Hours beginning before any unit could be online are left out of the suggestion
-  and of the highest chance, and listed as `too_late_hours`.
+  and of the highest chance. `early_risk_hours` lists the risky ones if nothing
+  starts, `too_late_hours` those that remain with the shared plan.
 
 Reserve target, risk levels, block sizes and start times are placeholders until
 T&TEC confirms them. Nothing in WGDSS can control plant.

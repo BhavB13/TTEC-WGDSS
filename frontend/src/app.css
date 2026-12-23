@@ -197,6 +197,8 @@ table { width: 100%; border-collapse: collapse; }
 th { text-align: left; font-size: 13px; font-weight: 400; color: var(--text-2); }
 th, td { padding: 6px 12px 6px 0; border-bottom: 1px solid var(--line); vertical-align: baseline; }
 tbody tr:last-child td { border-bottom: 0; }
+.tick { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 14px; color: var(--text-2); }
+.tick input { min-height: 0; width: 16px; height: 16px; margin: 0; }
 .sticky th { position: sticky; top: 0; background: var(--panel); }
 tr.peak td { background: var(--raise); }
 .tag { margin-left: 8px; font-size: 13px; }
@@ -205,7 +207,7 @@ tr.peak td { background: var(--raise); }
 .forecast .chart-body { height: 280px; flex: none; }
 
 /* Generation plan */
-.plan { display: grid; grid-template-columns: minmax(320px, 2fr) 3fr; gap: 12px; align-items: stretch; }
+.plan { margin: 0; padding: 0; border: 0; min-width: 0; display: grid; grid-template-columns: minmax(320px, 2fr) 3fr; gap: 12px; align-items: stretch; }
 .wide { grid-column: 1 / -1; }
 .plan .chart-body { height: 280px; flex: none; }
 .steps li { font-size: 16px; }

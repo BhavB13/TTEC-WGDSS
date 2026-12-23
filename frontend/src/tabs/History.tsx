@@ -13,6 +13,8 @@ const SPEEDS = [15, 60, 180];
 
 /** The newest reading at a moment, unless it is too old to describe it. */
 function reading(points: Point[] | undefined, at: number, detail: string | undefined): Point | null {
+  // An hourly average is known only once its hour is over.
+  if (detail === "hours") at -= HOUR_MS;
   const oldest = at - (detail === "hours" ? HOUR_MS : HOUR_MS / 4);
   let low = 0;
   let high = points?.length ?? 0;
@@ -87,6 +89,8 @@ function Day({ day, now }: { day: string; now: number }) {
   const [at, setAt] = useState(Math.min(from + 12 * HOUR_MS, to));
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(SPEEDS[1]);
+  // Off: only what was known at the chosen time. On: with hindsight.
+  const [after, setAfter] = useState(false);
 
   useEffect(() => {
     if (!playing) return;
@@ -114,10 +118,19 @@ function Day({ day, now }: { day: string; now: number }) {
   const actual = new Map(record.hourly_demand.map((point) => [Date.parse(point.at), point.value]));
   const compared = (forecast?.hours ?? []).flatMap((hour) => {
     const real = actual.get(Date.parse(hour.at));
-    return real == null ? [] : [{ ...hour, real, miss: hour.expected_mw - real }];
+    const known = after || Date.parse(hour.at) + HOUR_MS <= at;
+    return real == null || !known ? [] : [{ ...hour, real, miss: hour.expected_mw - real }];
   });
   const average = compared.reduce((sum, item) => sum + Math.abs(item.miss), 0) / compared.length;
   const demand = record.fields.current_demand_mw;
+  const wait = demand?.detail === "hours" ? HOUR_MS : 0;
+  const seen = (demand?.points ?? []).filter(
+    (point) => after || Date.parse(point.at) + wait <= at,
+  );
+  const highest =
+    demand && (after || Date.parse(demand.highest.at) + wait <= at)
+      ? demand.highest
+      : seen.reduce<Point | null>((top, point) => (!top || point.value > top.value ? point : top), null);
   const plan = record.plans.filter((item) => Date.parse(item.saved_at) <= at).at(-1);
 
   return (
@@ -169,9 +182,9 @@ function Day({ day, now }: { day: string; now: number }) {
             );
           })}
           <div>
-            <dt>Highest demand that day</dt>
+            <dt>{after ? "Highest demand that day" : "Highest demand so far"}</dt>
             <dd>
-              {mw(demand?.highest.value)} <small>MW{demand ? ` at ${clock(demand.highest.at)}` : ""}</small>
+              {mw(highest?.value)} <small>MW{highest ? ` at ${clock(highest.at)}` : ""}</small>
             </dd>
           </div>
         </dl>
@@ -179,12 +192,20 @@ function Day({ day, now }: { day: string; now: number }) {
       <section className="panel">
         <h2>
           {forecast
-            ? `What happened, and what WGDSS had forecast at ${when(forecast.made_at, at)}`
-            : "What happened"}
+            ? `Demand, and what WGDSS had forecast at ${when(forecast.made_at, at)}`
+            : "Demand"}
         </h2>
+        <label className="tick">
+          <input
+            type="checkbox"
+            checked={after}
+            onChange={(event) => setAfter(event.target.checked)}
+          />
+          Show what happened after {clock(at)}
+        </label>
         <DemandChart
           label={`Demand on ${dayName(dayNoon(day))} with the forecast made before ${clock(at)}`}
-          actual={demand?.points ?? []}
+          actual={seen}
           hours={hours}
           from={from}
           to={from + 24 * HOUR_MS}
@@ -193,8 +214,8 @@ function Day({ day, now }: { day: string; now: number }) {
         <p className="why">
           {forecast
             ? compared.length
-              ? `This forecast was off by ${average.toFixed(0)} MW on average over the ${compared.length} hours shown.`
-              : "There are no full hours to compare it with yet."
+              ? `This forecast was off by ${average.toFixed(0)} MW on average over ${compared.length} finished hours.`
+              : "None of its hours had finished by this time."
             : "No forecast had been made by this time."}
           {plan
             ? ` Shared plan at the time: ${

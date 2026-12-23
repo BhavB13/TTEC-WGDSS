@@ -18,6 +18,17 @@ class Answer:
     def json(self):
         return self.body
 
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.closed = True
+
+    def iter_content(self, size):
+        for start in range(0, len(self.content), size):
+            self.sent = start + size
+            yield self.content[start : start + size]
+
 
 class Net:
     def __init__(self):
@@ -77,6 +88,13 @@ def test_pages_and_oversized_files_are_not_passed_on(maps, net):
         net.answer = answer
         with pytest.raises(MapUnavailable):
             maps.tile("rain", 1, 0, 0)
+
+
+def test_a_huge_answer_is_dropped_while_it_arrives(maps, net):
+    net.answer = Answer(content=b"x" * 50_000_000)
+    with pytest.raises(MapUnavailable):
+        maps.tile("rain", 1, 0, 0)
+    assert net.answer.sent < 2_100_000 and net.answer.closed
 
 
 def test_memory_is_limited(maps, monkeypatch):

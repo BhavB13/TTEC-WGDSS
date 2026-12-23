@@ -12,6 +12,7 @@ import math
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from itertools import pairwise
 from zipfile import BadZipFile, ZipFile
 
 from app.telemetry.clock import TRINIDAD_TZ, hour_floor, to_utc_naive
@@ -154,16 +155,18 @@ def hourly_means(windows: set[tuple[datetime, datetime, float]]) -> dict[datetim
             hour += timedelta(hours=1)
     result = {}
     for hour, pieces in parts.items():
-        covered, reached = timedelta(), hour
-        for begin, finish, _ in sorted(pieces):
-            covered += max(timedelta(), finish - max(begin, reached))
-            reached = max(reached, finish)
-        if covered / timedelta(hours=1) < MIN_COVERAGE:
-            continue
-        weights = [(finish - begin).total_seconds() for begin, finish, _ in pieces]
-        result[hour] = sum(
-            weight * piece[2] for weight, piece in zip(weights, pieces, strict=True)
-        ) / sum(weights)
+        # Between any two edges the same windows apply. Where several overlap their
+        # mean is used, so a stretch exported twice does not count twice.
+        edges = sorted({edge for begin, finish, _ in pieces for edge in (begin, finish)})
+        covered = total = 0.0
+        for left, right in pairwise(edges):
+            values = [value for begin, finish, value in pieces if begin <= left and finish >= right]
+            if values:
+                seconds = (right - left).total_seconds()
+                covered += seconds
+                total += seconds * sum(values) / len(values)
+        if covered / 3600 >= MIN_COVERAGE:
+            result[hour] = total / covered
     return result
 
 

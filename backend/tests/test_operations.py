@@ -242,7 +242,7 @@ def test_two_people_cannot_overwrite_each_other(store):
     with pytest.raises(PlanChanged):
         other.save(first.id, [Action(SMALL, 2, NOW)], "Shift B", "", NOW)
     assert plans.current().id == second.id
-    assert actions_of(plans.between(NOW, NOW + timedelta(hours=1))[0]) == [Action(SMALL, 1, NOW)]
+    assert actions_of(plans.during(NOW, NOW + timedelta(hours=1))[0]) == [Action(SMALL, 1, NOW)]
 
 
 def test_finished_starts_leave_the_plan_after_two_hours():
@@ -349,6 +349,31 @@ def test_a_past_day_shows_readings_with_the_forecasts_made_then(store):
     assert [run["hours"][4]["expected_mw"] for run in day["forecasts"]] == [1010, 1040]
     assert day_record(store, date(2026, 1, 1)) is None
     api.DayRecord(**day)
+
+
+def test_a_plan_made_the_night_before_is_part_of_the_day(store):
+    read(store, NOW - timedelta(hours=40), NOW)
+    plans = PlanStore(store.session_factory)
+    midnight = datetime(2026, 5, 19, 4)
+    old = plans.save(0, [], "Shift A", "", midnight - timedelta(hours=9))
+    late = midnight - timedelta(minutes=30)
+    start = Action(SMALL, 1, midnight + timedelta(hours=2))
+    plans.save(old.id, [start], "Shift B", "", late)
+    kept = day_record(store, date(2026, 5, 19))["plans"]
+    assert [item["author"] for item in kept] == ["Shift B"]
+    assert kept[0]["actions"][0]["block_id"] == SMALL
+
+
+def test_risk_covered_only_by_a_start_under_way_is_still_known():
+    now = ISSUE + timedelta(minutes=50)  # the risky hour begins in ten minutes
+    situation = replace(
+        make_situation(peak_mw=1080, peak_hour=1), now=now, online_observed_at=now
+    )
+    under_way = Action(SMALL, 3, now - timedelta(minutes=15))
+    baseline, planned = evaluate(situation, []), evaluate(situation, [under_way])
+    assert baseline.too_late == (ISSUE + timedelta(hours=1),)
+    assert baseline.highest_chance_percent < 20  # so this alone would hide it
+    assert planned.too_late == ()
 
 
 def test_an_unconfirmed_jump_is_not_a_days_peak(store):

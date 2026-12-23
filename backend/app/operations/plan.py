@@ -363,9 +363,17 @@ class PlanStore:
         with self.session_factory() as session:
             return session.scalar(select(SavedPlan).order_by(SavedPlan.id.desc()).limit(1))
 
-    def between(self, start: datetime, end: datetime) -> list[SavedPlan]:
+    def during(self, start: datetime, end: datetime) -> list[SavedPlan]:
+        """Plans in force at any time in the period, starting with the one before."""
+
         with self.session_factory() as session:
-            return list(
+            before = session.scalars(
+                select(SavedPlan)
+                .where(SavedPlan.saved_at < start)
+                .order_by(SavedPlan.id.desc())
+                .limit(1)
+            )
+            return list(before) + list(
                 session.scalars(
                     select(SavedPlan)
                     .where(SavedPlan.saved_at >= start, SavedPlan.saved_at < end)

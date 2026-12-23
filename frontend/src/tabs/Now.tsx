@@ -8,7 +8,7 @@ import { HOUR_MS, ago, dayKey, when } from "../lib/time";
 import type { Overview } from "../lib/types";
 import { useFetch } from "../lib/useFetch";
 import { weigh } from "../lib/weather";
-import { FIELD, FIELD_ORDER, RISK, amount, chance, heldBack, mw } from "../lib/words";
+import { FIELD, FIELD_ORDER, RISK, amount, chance, heldBack, mw, reachable } from "../lib/words";
 
 interface Props {
   overview: Overview;
@@ -51,11 +51,24 @@ function Headline({ overview, now, problem, onOpen }: Props) {
   const early = tooLate.length
     ? `Reserve is at risk ${from(tooLate[0], now)}, too soon for any start in WGDSS to help.`
     : null;
+  // Safe only because of units that are already starting.
+  const relied = early ? [] : overview.early_risk_hours;
+  const relies = relied.length
+    ? `Starts already under way are needed to keep the reserve ${from(relied[0], now)}.`
+    : null;
   if (!suggestion.needed)
     return early ? (
       <section className="panel headline critical">
         <h1>{early}</h1>
         <p>After that, capacity is enough for the rest of the next 24 hours.</p>
+      </section>
+    ) : relies ? (
+      <section className="panel headline warning">
+        <h1>{relies}</h1>
+        <p>After that, capacity is enough for the rest of the next 24 hours.</p>
+        <button type="button" onClick={() => onOpen("plan")}>
+          See the plan
+        </button>
       </section>
     ) : (
       <section className="panel headline good">
@@ -66,9 +79,8 @@ function Headline({ overview, now, problem, onOpen }: Props) {
         </p>
       </section>
     );
-  // What a start can still change. The hours before that are in `early`.
-  const last = tooLate.at(-1);
-  const hours = forecast.hours.filter((hour) => !last || hour.hour > last);
+  // The hours before a start could help are in `early`.
+  const hours = reachable(forecast.hours, overview.helped_from);
   const first = hours.find((hour) => hour.risk && hour.risk !== "NORMAL");
   const worst = hours.reduce((top, hour) =>
     (hour.chance_short_percent ?? 0) > (top.chance_short_percent ?? 0) ? hour : top,
@@ -83,6 +95,7 @@ function Headline({ overview, now, problem, onOpen }: Props) {
       </h1>
       <p>
         {early ? `${RISK[risk].meaning} again ${from(first?.hour ?? worst.hour, now)}. ` : ""}
+        {relies ? `${relies} ` : ""}
         Highest chance {chance(worst.chance_short_percent)} at {when(worst.hour, now)}, if online
         capacity stays as it is.{" "}
         {covered

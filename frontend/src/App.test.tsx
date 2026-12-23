@@ -87,7 +87,7 @@ it("says what is wrong, when, and what would help", () => {
 });
 
 it("does not promise that a start can save the hour already under way", () => {
-  const overview = makeOverview({ too_late_hours: [hourAt(0)] });
+  const overview = makeOverview({ early_risk_hours: [hourAt(0)], too_late_hours: [hourAt(0)] });
   overview.forecast.hours[0] = makeHour(0, 99.6);
   render(<App />);
   show(overview);
@@ -176,7 +176,12 @@ it("offers the last complete day when SCADA stops, clearly marked as replay", as
   expect(await screen.findByText("REPLAY")).toBeInTheDocument();
   expect(screen.getByText(/Monday,? 18 May 2026. This is not live/)).toBeInTheDocument();
   expect(await screen.findByText(/forecast at 11:05/)).toBeInTheDocument();
-  expect(screen.getByText("1,201")).toBeInTheDocument();
+  expect(screen.getAllByText("1,201")).toHaveLength(2); // the reading, and the highest so far
+  // Nothing from later in the day is given away until it is asked for.
+  expect(screen.queryByText("1,310")).toBeNull();
+  expect(screen.getByText(/None of its hours had finished/)).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("checkbox", { name: /Show what happened after/ }));
+  expect(screen.getByText("1,310")).toBeInTheDocument();
   expect(screen.getByText(/off by 10 MW on average/)).toBeInTheDocument();
   // An hour later there is no recent reading, so none is shown.
   fireEvent.change(screen.getByRole("slider"), {
@@ -219,6 +224,73 @@ it("tests a plan as it is edited, and shares it against the version it began fro
   await open("Share this plan");
   expect(await screen.findByText(/Plan 4 is now the shared plan/)).toBeInTheDocument();
   expect(asked.at(-1)!.body).toEqual({ replaces: 3, actions: [sent], author: "Shift A", note: "" });
+});
+
+const editing = async () => {
+  answers["/plan/test"] = {
+    simulated: false,
+    actions: [],
+    hours: [],
+    highest_chance_percent: 6,
+    short_by_mw: 0,
+    problems: [],
+  };
+  render(<App />);
+  show(riskyOverview());
+  await open("Generation plan");
+  await open("Copy into my plan");
+  await userEvent.type(screen.getByRole("textbox", { name: "Your name or shift" }), "Shift A");
+  expect(await screen.findByText("6%")).toBeInTheDocument();
+};
+const tests = () => asked.filter((item) => item.path === "/plan/test").length;
+
+it("tests a plan again when available capacity changes", async () => {
+  await editing();
+  const before = tests();
+  const less = riskyOverview();
+  less.fields.available_capacity_mw = { ...less.fields.available_capacity_mw, value: 1100 };
+  answers["/plan/test"] = { ...(answers["/plan/test"] as object), highest_chance_percent: 72.4 };
+  show(less);
+  await waitFor(() => expect(tests()).toBe(before + 1));
+  await waitFor(() => expect(screen.queryByText("6%")).toBeNull());
+});
+
+it("drops a plan's result at once when risk is paused", async () => {
+  await editing();
+  show(riskyOverview({ risk_reason: "A capacity reading is not confirmed yet" }));
+  expect(screen.queryByText("6%")).toBeNull();
+  expect(screen.getByText("A capacity reading is not confirmed yet")).toBeInTheDocument();
+});
+
+it("cannot be edited while it is being shared", async () => {
+  await editing();
+  let finish = (_: Response) => {};
+  vi.mocked(fetch).mockImplementationOnce(() => new Promise((done) => (finish = done)));
+  await open("Share this plan");
+  expect(screen.getByRole("textbox", { name: /Start time 1/ })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Copy into my plan" })).toBeDisabled();
+  finish(new Response(JSON.stringify({ version: 4 })));
+  expect(await screen.findByText(/Plan 4 is now the shared plan/)).toBeInTheDocument();
+});
+
+it("never shows simulator readings as live, even without contact", () => {
+  vi.useFakeTimers({ now: NOW });
+  render(<App />);
+  show(makeOverview({ simulated: true }));
+  expect(bar().queryByText("Live")).toBeNull();
+  expect(bar().getByText("Test data")).toBeInTheDocument();
+  act(() => void vi.advanceTimersByTime(SILENCE_MS + 2000));
+  expect(screen.getByRole("alert")).toBeInTheDocument();
+  expect(screen.getByText(/These are not real readings/)).toBeInTheDocument();
+  expect(bar().getByText(/Simulator, not real/)).toBeInTheDocument();
+});
+
+it("says when safety depends on units that are still starting", () => {
+  render(<App />);
+  show(makeOverview({ early_risk_hours: [hourAt(1)], helped_from: hourAt(2) }));
+  expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
+    "Starts already under way are needed to keep the reserve from 15:00.",
+  );
 });
 
 it("does not overwrite a plan that someone else shared meanwhile", async () => {

@@ -42,6 +42,14 @@ def test_windows_that_cross_the_hour_are_shared_by_overlap():
     assert hourly_means(windows) == {utc: 1050.0}
 
 
+def test_a_stretch_exported_twice_counts_once():
+    utc = datetime(2026, 6, 1, 4)
+    half = utc + timedelta(minutes=30)
+    windows = {(utc, utc + timedelta(hours=1), 1000.0), (utc, half, 1200.0)}
+    # First half: the mean of both. Second half: the only one.
+    assert hourly_means(windows) == {utc: 1050.0}
+
+
 def test_overlapping_windows_do_not_fake_coverage():
     utc = datetime(2026, 6, 1, 4)
     twice = {(utc, utc + timedelta(minutes=30), 1.0), (utc, utc + timedelta(minutes=30), 2.0)}

@@ -58,7 +58,10 @@ export interface Overview {
   rules_confirmed: boolean;
   risk_as_of: string | null;
   risk_reason: string | null;
-  /** Risky hours that no new start can reach. Left out of the highest chances. */
+  /** First hour a new start could cover. The highest chances count from here. */
+  helped_from: string | null;
+  /** Risky hours before that: if nothing starts, and even with the shared plan. */
+  early_risk_hours: string[];
   too_late_hours: string[];
   forecast: {
     available: boolean;

@@ -64,3 +64,7 @@ export function chance(percent: number | null | undefined): string {
   if (percent > 99) return "over 99%";
   return `${Math.round(percent)}%`;
 }
+
+/** Hours that a new start could still change. */
+export const reachable = <T extends { hour: string }>(hours: T[], from: string | null): T[] =>
+  from === null ? hours : hours.filter((hour) => Date.parse(hour.hour) >= Date.parse(from));

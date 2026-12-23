@@ -144,8 +144,27 @@ def mae(actual: np.ndarray, predicted: np.ndarray) -> float:
     return float(np.abs(actual - predicted).mean())
 
 
+def tested_gap(frame: Frame, gap: int, blocks) -> int:
+    """The gap to test at, so that tests only use hours known in time.
+
+    Imported hours blur into the next one, which would make the shortest gaps
+    look better than they are. Testing one hour further back avoids that, and is
+    slightly stricter than live use. The fitted model still uses the newest hour:
+    in simulation that lost nothing on clean live readings.
+    """
+
+    tested = np.concatenate([frame.blurred[start:end] for start, end in blocks])
+    return gap + 1 if tested.mean() > 0.1 else gap
+
+
 def _fit_gap(frame: Frame, gap: int, blocks, with_weather: bool) -> GapFit:
-    trial = test_forward(frame, gap, blocks, with_weather=with_weather, full=with_weather)
+    trial = test_forward(
+        frame,
+        tested_gap(frame, gap, blocks),
+        blocks,
+        with_weather=with_weather,
+        full=with_weather,
+    )
     errors = {
         "model": mae(trial.actual, trial.predicted),
         "simple_rule": mae(trial.actual, trial.simple),

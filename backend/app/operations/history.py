@@ -129,6 +129,6 @@ def day_record(store: TelemetryStore, day: date) -> dict[str, object] | None:
                     for item in actions_of(plan)
                 ],
             }
-            for plan in PlanStore(store.session_factory).between(start, end)
+            for plan in PlanStore(store.session_factory).during(start, end)
         ],
     }

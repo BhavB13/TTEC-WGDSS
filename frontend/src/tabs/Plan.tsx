@@ -6,7 +6,7 @@ import { ApiError, savePlan, testPlan } from "../lib/api";
 import { chartHours } from "../lib/chartHours";
 import { HOUR_MS, clock, nextAt, toIso, when } from "../lib/time";
 import type { ActionView, Overview, PlanInput, PlanTest } from "../lib/types";
-import { ACTION, RISK, chance, mw } from "../lib/words";
+import { ACTION, RISK, chance, mw, reachable } from "../lib/words";
 
 interface Row extends PlanInput {
   key: number;
@@ -14,6 +14,7 @@ interface Row extends PlanInput {
   text: string;
 }
 
+const RETEST_LIMIT_MS = 4_000;
 let nextKey = 1;
 const rowsOf = (actions: Pick<ActionView, "block_id" | "units" | "start_at">[]): Row[] =>
   actions.map((item) => ({
@@ -50,18 +51,31 @@ export default function Plan({
     [draft],
   );
   const base = draft?.base ?? plan.version;
-  // Test again when a forecast or a capacity reading changes the answer.
-  const basis = `${forecast.made_at}|${overview.fields.online_capacity_mw.value}`;
+  // Everything on the server that can change the answer, including time passing.
+  const basis = JSON.stringify([
+    forecast.made_at,
+    overview.fields.online_capacity_mw,
+    overview.fields.available_capacity_mw,
+    overview.risk_as_of,
+    overview.risk_reason,
+    plan.version,
+    Math.floor(now / 60_000),
+  ]);
+  const paused = offline ? "No contact with the WGDSS server" : overview.risk_reason;
 
   useEffect(() => {
-    if (!draft || broken) {
+    if (!draft || broken || paused) {
       setResult(null);
+      setTestProblem(draft && paused ? paused : null);
       return;
     }
     const abort = new AbortController();
+    // The last answer stays only while a new one is on its way.
+    const expire = window.setTimeout(() => setResult(null), RETEST_LIMIT_MS);
     const timer = window.setTimeout(() => {
       testPlan(inputs, base, abort.signal)
         .then((value) => {
+          window.clearTimeout(expire);
           setResult(value);
           setTestProblem(null);
         })
@@ -73,9 +87,12 @@ export default function Plan({
     }, 350);
     return () => {
       window.clearTimeout(timer);
+      window.clearTimeout(expire);
       abort.abort();
     };
-  }, [draft, inputs, base, broken, basis]);
+  }, [draft, inputs, base, broken, basis, paused]);
+  // An answer about a different plan is no answer.
+  useEffect(() => setResult(null), [inputs]);
 
   const edit = (change: (rows: Row[]) => Row[], from?: Row[]) => {
     setMessage(null);
@@ -122,8 +139,8 @@ export default function Plan({
     const mine = tested.get(hour.hour);
     return { ...hour, planned_limit_mw: mine ? hour.expected_mw + mine.margin_mw : null };
   });
-  const tooLate = overview.too_late_hours.at(-1);
-  const reachable = forecast.hours.filter((hour) => !tooLate || hour.hour > tooLate);
+  const later = reachable(forecast.hours, overview.helped_from);
+  const early = draft ? overview.early_risk_hours : overview.too_late_hours;
   const start = Math.floor(now / HOUR_MS) * HOUR_MS;
   const after = draft ? result?.highest_chance_percent : plan.highest_chance_percent;
   const short = draft ? result?.short_by_mw : plan.short_by_mw;
@@ -131,7 +148,7 @@ export default function Plan({
   const label = (id: string) => blocks.find((block) => block.id === id)?.label ?? id;
 
   return (
-    <div className="plan">
+    <fieldset className="plan" disabled={saving}>
       <section className="panel">
         <h2>What WGDSS suggests</h2>
         {!suggestion.available ? (
@@ -383,7 +400,7 @@ export default function Plan({
           <div>
             <span className="label">If nothing starts</span>
             <b>{chance(suggestion.highest_chance_before_percent)}</b>
-            <RiskMark risk={worstRisk(reachable.map((hour) => hour.risk))} />
+            <RiskMark risk={worstRisk(later.map((hour) => hour.risk))} />
           </div>
           <div>
             <span className="label">{draft ? "With my plan" : "With the shared plan"}</span>
@@ -391,15 +408,16 @@ export default function Plan({
             <RiskMark
               risk={worstRisk(
                 draft
-                  ? reachable.map((hour) => tested.get(hour.hour)?.risk ?? null)
-                  : reachable.map((hour) => hour.planned_risk),
+                  ? later.map((hour) => tested.get(hour.hour)?.risk ?? null)
+                  : later.map((hour) => hour.planned_risk),
               )}
             />
           </div>
           <p>
             Highest chance in any hour of cutting into the {mw(overview.reserve_target_mw)} MW
-            reserve{overview.too_late_hours.length ? ", leaving out hours too soon for a new start" : ""}
+            reserve{overview.early_risk_hours.length ? ", leaving out hours too soon for a new start" : ""}
             .{" "}
+            {early.length ? `Reserve is also at risk ${early.map((hour) => when(hour, now)).join(", ")}. ` : ""}
             {short ? `Still ${mw(short)} MW short of the ${RISK.WATCH.word} level at the worst hour.` : ""}
           </p>
         </div>
@@ -412,7 +430,7 @@ export default function Plan({
           marker={{ at: now, label: "Now" }}
         />
       </section>
-    </div>
+    </fieldset>
   );
 }
 

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CircleMarker,
   LayerGroup,
@@ -12,6 +12,7 @@ import {
   Tooltip,
   useMap,
   useMapEvents,
+  type TileLayerProps,
 } from "react-leaflet";
 import { divIcon, type TileLayer as LeafletTileLayer } from "leaflet";
 import "leaflet/dist/leaflet.css";
@@ -46,7 +47,7 @@ const WIND = "Wind direction now";
 const WIND_FLOW = "Wind flow now";
 const POINTS = "Weather points and their weight";
 const STORMS = "Hurricanes and tropical storms";
-const CLOUD_REFRESH_INTERVAL_MS = 10 * 60 * 1000;
+const SKY_REFRESH_MS = 10 * 60 * 1000;
 const STORM_REFRESH_MS = 15 * 60 * 1000;
 const BASE_TILE_LAYER_OPTIONS = {
   keepBuffer: 6,
@@ -406,24 +407,28 @@ export default function WeatherMap({ weather, weighed }: WeatherMapProps) {
   // Leaflet owns the tick boxes after the first drawing.
   const [first] = useState(layers);
   const [base] = useState(() => localStorage.getItem(BASE_KEY) ?? "Satellite");
-  const [cloud, setCloud] = useState<"checking" | "ready" | "missing">("checking");
+  const [missing, setMissing] = useState<ReadonlySet<string>>(new Set());
   const [flow, setFlow] = useState<"loading" | "active" | "error">("loading");
   const [stormNote, setStormNote] = useState<string | null>(null);
-  const cloudLayer = useRef<LeafletTileLayer | null>(null);
-  const cloudTiles = useRef(0);
 
   useEffect(() => {
     localStorage.setItem(LAYERS_KEY, JSON.stringify([...layers]));
   }, [layers]);
 
-  useEffect(() => {
-    const timer = window.setInterval(() => cloudLayer.current?.redraw(), CLOUD_REFRESH_INTERVAL_MS);
-    return () => window.clearInterval(timer);
+  const report = useCallback((name: string, gone: boolean) => {
+    setMissing((old) => {
+      if (old.has(name) === gone) return old;
+      const next = new Set(old);
+      if (gone) next.add(name);
+      else next.delete(name);
+      return next;
+    });
   }, []);
 
   const windFrom = weather?.wind_direction_deg;
   const notes = [
-    layers.has(CLOUDS) && cloud === "missing" ? "Cloud pictures are not available" : null,
+    layers.has(CLOUDS) && missing.has("cloud") ? "Cloud pictures are not available" : null,
+    layers.has(RAIN) && missing.has("rain") ? "Rainfall pictures are not available" : null,
     layers.has(WIND_FLOW)
       ? { active: null, loading: "Loading wind flow", error: "Wind flow is not available" }[flow]
       : null,
@@ -464,38 +469,22 @@ export default function WeatherMap({ weather, weighed }: WeatherMapProps) {
           </LayersControl.BaseLayer>
 
           <LayersControl.Overlay checked={first.has(CLOUDS)} name={CLOUDS}>
-            <TileLayer
-              ref={cloudLayer}
+            <SkyPictures
+              name="cloud"
               attribution="Cloud: NASA/NOAA GOES-East"
               opacity={0.78}
-              maxNativeZoom={6}
-              maxZoom={11}
               zIndex={500}
-              pane="overlayPane"
-              url={tiles("cloud")}
-              eventHandlers={{
-                loading: () => {
-                  cloudTiles.current = 0;
-                  setCloud("checking");
-                },
-                tileload: () => {
-                  cloudTiles.current += 1;
-                  setCloud("ready");
-                },
-                load: () => setCloud(cloudTiles.current > 0 ? "ready" : "missing"),
-              }}
+              onReport={report}
               {...CLOUD_TILE_LAYER_OPTIONS}
             />
           </LayersControl.Overlay>
           <LayersControl.Overlay checked={first.has(RAIN)} name={RAIN}>
-            <TileLayer
+            <SkyPictures
+              name="rain"
               attribution="Rain: NASA GPM"
               opacity={0.72}
-              maxNativeZoom={6}
-              maxZoom={11}
               zIndex={490}
-              pane="overlayPane"
-              url={tiles("rain")}
+              onReport={report}
               {...WEATHER_TILE_LAYER_OPTIONS}
             />
           </LayersControl.Overlay>
@@ -599,6 +588,47 @@ export default function WeatherMap({ weather, weighed }: WeatherMapProps) {
         <small>Cloud and rain pictures are the latest published, often some hours old for rain.</small>
       </details>
     </div>
+  );
+}
+
+/** Satellite pictures that are fetched again while the map stays open. */
+function SkyPictures({
+  name,
+  onReport,
+  ...options
+}: Omit<TileLayerProps, "url" | "eventHandlers"> & {
+  name: "cloud" | "rain";
+  onReport: (name: string, gone: boolean) => void;
+}) {
+  const layer = useRef<LeafletTileLayer | null>(null);
+  const count = useRef(0);
+  useEffect(() => {
+    const timer = window.setInterval(() => layer.current?.redraw(), SKY_REFRESH_MS);
+    return () => window.clearInterval(timer);
+  }, []);
+  const events = useMemo(
+    () => ({
+      loading: () => {
+        count.current = 0;
+      },
+      tileload: () => {
+        count.current += 1;
+        onReport(name, false);
+      },
+      load: () => onReport(name, count.current === 0),
+    }),
+    [name, onReport],
+  );
+  return (
+    <TileLayer
+      ref={layer}
+      url={tiles(name)}
+      maxNativeZoom={6}
+      maxZoom={11}
+      pane="overlayPane"
+      eventHandlers={events}
+      {...options}
+    />
   );
 }
 

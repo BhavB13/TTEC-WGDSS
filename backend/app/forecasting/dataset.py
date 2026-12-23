@@ -11,7 +11,7 @@ from app.forecasting.holidays import is_holiday
 from app.forecasting.weather import COLUMNS, LATEST, POINTS, WeatherStore, hand_set_weights
 from app.telemetry.clock import hour_floor, to_local
 from app.telemetry.fields import DEMAND, TEMPERATURE
-from app.telemetry.store import TelemetryStore
+from app.telemetry.store import COLLECTED_SOURCES, TelemetryStore
 
 HOUR = timedelta(hours=1)
 
@@ -25,8 +25,13 @@ class Frame:
     temperature: np.ndarray
     weather: dict[str, np.ndarray]  # {column: [point, hour]}
     weights: dict[str, float]
+    # Hours averaged from export windows of up to 79 minutes. Each one already
+    # holds some of the hour after it, so it was not really known in time.
+    blurred: np.ndarray | None = None
 
     def __post_init__(self) -> None:
+        if self.blurred is None:
+            self.blurred = np.zeros(len(self.demand), bool)
         local = [to_local(self.start + index * HOUR) for index in range(len(self.demand))]
         self.hour_of_day = np.array([item.hour for item in local])
         self.weekday = np.array([item.weekday() for item in local])
@@ -44,6 +49,7 @@ class Frame:
             self.temperature[:end],
             {name: values[:, :end] for name, values in self.weather.items()},
             self.weights,
+            self.blurred[:end],
         )
 
     def index(self, moment: datetime) -> int:
@@ -87,12 +93,15 @@ def load_frame(
 
     start, end = hour_floor(start), hour_floor(end)
     hours = int((end - start) / HOUR)
-    columns = {}
+    columns, blurred = {}, np.zeros(hours, bool)
     for name in (DEMAND, TEMPERATURE):
         values = np.full(hours, np.nan)
         for row in telemetry.hourly(name, start, end):
             if row.value is not None:
-                values[int((row.hour_start - start) / HOUR)] = row.value
+                index = int((row.hour_start - start) / HOUR)
+                values[index] = row.value
+                if name == DEMAND:
+                    blurred[index] = row.source not in COLLECTED_SOURCES
         columns[name] = values
     return Frame(
         start=start,
@@ -100,6 +109,7 @@ def load_frame(
         temperature=columns[TEMPERATURE],
         weather=weather.grid(lead, start, hours, weather_since),
         weights=weights or hand_set_weights(),
+        blurred=blurred,
     )
 
 

@@ -113,16 +113,23 @@ class MapService:
                 layer.url.format(z=z, x=x, y=y),
                 headers={"User-Agent": settings.MAP_USER_AGENT},
                 timeout=TIMEOUT,
+                stream=True,
             )
+            with response:
+                right_type = response.headers.get("Content-Type", "").startswith("image/")
+                if response.status_code != 200 or not right_type:
+                    return None
+                content = bytearray()
+                for part in response.iter_content(65_536):
+                    content += part
+                    if len(content) > MAX_TILE_BYTES:
+                        return None
+                return bytes(content)
         except requests.RequestException as exc:
             # Do not make every picture on the map wait for its own timeout.
             self._failed[name] = self._clock() + RETRY_SECONDS
             logger.warning("Map pictures (%s) are unavailable: %s", name, type(exc).__name__)
             return None
-        right_type = response.headers.get("Content-Type", "").startswith("image/")
-        if response.status_code != 200 or not right_type:
-            return None
-        return response.content if len(response.content) <= MAX_TILE_BYTES else None
 
     def wind(self) -> list[dict]:
         with self._wind_lock:

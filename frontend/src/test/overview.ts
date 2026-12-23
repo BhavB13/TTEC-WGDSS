@@ -48,6 +48,8 @@ export function makeOverview(change: Partial<Overview> = {}): Overview {
     rules_confirmed: false,
     risk_as_of: toIso(NOW),
     risk_reason: null,
+    helped_from: hourAt(1),
+    early_risk_hours: [],
     too_late_hours: [],
     forecast: {
       available: true,

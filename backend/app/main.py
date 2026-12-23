@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager, suppress
 import asyncio
 import logging
 from time import perf_counter
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 from fastapi import FastAPI
@@ -108,13 +109,32 @@ async def unhandled_exception_handler(request: Request, exc: Exception) -> Respo
     return response
 
 
+def _from_another_site(request: Request) -> bool:
+    """Whether a page elsewhere made the browser send this.
+
+    CORS hides the answer from such a page but does not stop the request, and a
+    plain-text post needs no permission first. Tools without a browser send
+    neither header.
+    """
+    if request.method in ("GET", "HEAD", "OPTIONS"):
+        return False
+    origin = request.headers.get("origin")
+    if origin is None:
+        return request.headers.get("sec-fetch-site", "none") not in ("same-origin", "none")
+    same = urlsplit(origin).netloc.lower() == request.headers.get("host", "").lower()
+    return not same and origin not in settings.cors_origins
+
+
 @app.middleware("http")
 async def request_logging_middleware(request: Request, call_next):
     request_id = request.headers.get("X-Request-ID", str(uuid4()))
     request.state.request_id = request_id
     started = perf_counter()
     try:
-        response = await call_next(request)
+        if _from_another_site(request):
+            response = JSONResponse({"detail": "Open WGDSS itself to do that"}, 403)
+        else:
+            response = await call_next(request)
     except Exception:
         logger.exception(
             "Unhandled request error",

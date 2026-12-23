@@ -25,19 +25,26 @@ reserve target if online capacity stayed as it is now.
 ## Measured accuracy
 
 The method was chosen on December 2025 to April 2026. It was then scored once on
-15 April to 31 May 2026, refitting weekly. Figures are average errors in MW,
-with SCADA up to date (the newest complete hour is the one before now). Weather is
-the forecast issued the day before.
+15 April to 31 May 2026, refitting weekly. Figures are average errors in MW.
+Weather is the forecast issued the day before.
 
 | Hours ahead | WGDSS | Same hour last week | 80% range held |
 |---|---|---|---|
-| 1 | 9.8 | 25.8 | 83% |
-| 3 | 13.8 | 25.9 | 83% |
-| 6 | 17.5 | 26.1 | 80% |
-| 12 | 20.1 | 26.6 | 78% |
+| 1 | 12.1 | 25.8 | 83% |
+| 3 | 15.2 | 26.0 | 81% |
+| 6 | 18.1 | 26.2 | 80% |
+| 12 | 20.6 | 26.7 | 78% |
 | 24 | 20.3 | 26.5 | 78% |
 
-With SCADA one hour late, the 1, 3 and 6 hour errors were 12.1, 15.2 and 18.1.
+These tests used demand up to one hour older than a live feed gives. SCADA exports
+average 62 to 79 minutes at a time, so an hour rebuilt from them already holds
+some of the next hour. Testing with the newest such hour gave 9.8, 13.8 and 17.5 MW
+at 1, 3 and 6 hours, which is too good to be true. Live errors should fall between
+the two. In a simulation of this effect they did, and training on exports cost
+nothing on clean live readings.
+
+WGDSS applies the same rule itself: while its history comes from exports, it tests,
+sets its ranges and reports its errors with demand one hour older.
 
 Limits of this evidence:
 

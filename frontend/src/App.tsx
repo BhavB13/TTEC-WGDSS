@@ -55,7 +55,8 @@ export default function App() {
           <div className="alert" role="alert">
             <Mark tone="critical">{problem}. The figures shown may be out of date.</Mark>
           </div>
-        ) : overview?.simulated ? (
+        ) : null}
+        {overview?.simulated ? (
           <div className="alert soft">
             <Mark tone="warning">Test data from the WGDSS simulator. These are not real readings.</Mark>
           </div>

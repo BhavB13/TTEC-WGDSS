@@ -549,3 +549,33 @@ def test_weather_store_averages_models_and_updates(system):
     assert grid["temperature_c"][0, 0] == 15.0
     assert np.isnan(grid["temperature_c"][1, 0])
     assert system.weather.covered_through(DAY1) == hour
+
+
+def test_history_from_exports_is_tested_one_hour_further_back(frame):
+    blocks = training.recent_blocks(frame)
+    assert training.tested_gap(frame, 1, blocks) == 1
+    exported = replace(frame, blurred=np.ones(len(frame), bool))
+    assert training.tested_gap(exported, 1, blocks) == 2
+    assert exported.before(500).blurred.sum() == 500
+    # Old exports do not matter once the tested weeks were collected live.
+    exported.blurred[blocks[0][0] :] = False
+    assert training.tested_gap(exported, 1, blocks) == 1
+
+
+def test_export_windows_cannot_flatter_the_forecast():
+    """Demand that is pure chance from hour to hour must not look predictable."""
+
+    frame = make_frame()
+    minutes = np.random.default_rng(3).normal(0, 60, len(frame) * 60)
+    noise = np.convolve(minutes, np.ones(70) / 70, "same")  # what the windows average
+    blurred = frame.demand + noise.reshape(-1, 60).mean(1)
+    exported = replace(frame, demand=blurred, blurred=np.ones(len(frame), bool))
+    blocks = training.recent_blocks(exported, folds=1)
+    errors = {
+        gap: training.mae(trial.actual, trial.predicted)
+        for gap in (1, 2)
+        for trial in [training.test_forward(exported, gap, blocks, with_weather=True, full=False)]
+    }
+    fitted = training._fit_gap(exported, 1, blocks, False)
+    assert errors[2] > errors[1]
+    assert fitted.metrics["model"] > errors[1]

@@ -23,6 +23,7 @@ from app.operations.plan import (
     blocks,
     evaluate,
     still_relevant,
+    first_helped,
     suggest,
 )
 from app.telemetry.clock import to_local, utc_now
@@ -121,8 +122,11 @@ class Overview(BaseModel):
     # When the capacity behind the risk figures was read.
     risk_as_of: datetime | None
     risk_reason: str | None
-    # Risky hours, even with the shared plan, that begin too soon for a new start.
-    # The highest chances below leave them out.
+    # The first hour a new start could still cover. The highest chances below count
+    # only hours from here on, because no plan can change the ones before.
+    helped_from: datetime | None
+    # Risky hours before that: if nothing starts, and even with the shared plan.
+    early_risk_hours: list[datetime]
     too_late_hours: list[datetime]
     forecast: ForecastView
     plan: PlanView
@@ -220,6 +224,8 @@ def build_overview(
         rules_confirmed=settings.OPERATING_POLICY_STATUS.upper() == "CONFIRMED",
         risk_as_of=to_local(seen.situation.online_observed_at) if seen.situation else None,
         risk_reason=seen.risk_reason,
+        helped_from=to_local(first_helped(seen.now)) if before else None,
+        early_risk_hours=[to_local(hour) for hour in before.too_late] if before else [],
         too_late_hours=[to_local(hour) for hour in planned.too_late] if planned else [],
         forecast=_forecast_view(seen, before, planned),
         plan=PlanView(

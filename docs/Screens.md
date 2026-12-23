@@ -12,6 +12,7 @@ what is the spinning reserve, when is the next peak, and is the reserve at risk.
 |---|---|---|
 | Live | Every grid reading is at most 3 minutes old | Use it |
 | Delayed | A reading is late, or a sudden change is waiting for a second reading | Check the reading's age first |
+| Test data | Readings come from the WGDSS simulator | Never use it for operations |
 | SCADA down | No demand reading for 15 minutes | Do not plan from it. History offers the last complete day |
 | No contact | This screen has lost the WGDSS server | Ignore every figure until it returns |
 
@@ -31,7 +32,8 @@ capacity stays as it is: Watch from 20%, Prepare from 50%, Act from 80%.
   before sharing it. If someone else shares a plan while you edit, you are asked
   first. Sharing a plan starts nothing.
 - **History:** replays any stored day as it looked at the time, with the forecast
-  made then, not a newer one. It always says REPLAY.
+  made then, not a newer one. Tick "Show what happened after" to see the rest of
+  the day. It always says REPLAY.
 - **System:** SCADA, weather and forecast health, data gaps, and the import for
   SCADA trend exports (CSV or ZIP).
 
@@ -39,7 +41,8 @@ capacity stays as it is: Watch from 20%, Prepare from 50%, Act from 80%.
 
 If the reserve is at risk sooner than any unit can start, WGDSS says so. Those
 hours are left out of the suggestion and of the "highest chance" figures on the
-Generation plan tab, because no plan can change them. They stay in the hourly list
+Generation plan tab, because no new start can change them. If units already
+starting are what keeps the reserve safe in those hours, the Now tab says that too. They stay in the hourly list
 and the top bar.
 
 ## Notes

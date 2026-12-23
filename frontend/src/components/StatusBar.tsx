@@ -29,7 +29,9 @@ export default function StatusBar({ overview, problem, now }: Props) {
   const low = !stale && spin?.value != null && spin.value < target;
   const late =
     spin?.observed_at && (stale || spin.state !== "LIVE") ? `, ${ago(spin.observed_at, now)}` : "";
-  const planned = overview?.plan.highest_chance_percent;
+  const planned = overview?.plan.actions.length
+    ? Math.max(...hours.map((hour) => hour.planned_chance_short_percent ?? 0))
+    : null;
 
   return (
     <header className={`bar${stale ? " stale" : ""}`}>
@@ -38,13 +40,18 @@ export default function StatusBar({ overview, problem, now }: Props) {
         <span className="big">
           {problem ? (
             <Mark tone="critical">No contact</Mark>
+          ) : overview?.simulated && !stale ? (
+            <Mark tone="warning">Test data</Mark>
           ) : state ? (
             <Mark tone={state.tone}>{state.word}</Mark>
           ) : (
             <Mark tone="quiet">Starting</Mark>
           )}
         </span>
-        <span className="note">{demand?.observed_at ? `Demand read ${ago(demand.observed_at, now)}` : "No demand read yet"}</span>
+        <span className="note">
+          {overview?.simulated ? "Simulator, not real. " : ""}
+          {demand?.observed_at ? `Demand read ${ago(demand.observed_at, now)}` : "No demand read yet"}
+        </span>
       </div>
       <div className="cell">
         <span className="label">System demand</span>
@@ -94,7 +101,7 @@ export default function StatusBar({ overview, problem, now }: Props) {
             : worst.risk === "NORMAL"
               ? RISK.NORMAL.meaning
               : `${chance(worst.chance_short_percent)} at ${when(worst.hour, now)}` +
-                (overview?.plan.actions.length && !overview.too_late_hours.length ? `, ${chance(planned)} with the plan` : "")}
+                (planned == null ? "" : `, ${chance(planned)} with the plan`)}
         </span>
       </div>
       <div className="cell clock">
