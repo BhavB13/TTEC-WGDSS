@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from math import ceil
 
 from pydantic import BaseModel
 
@@ -155,16 +156,18 @@ def picture(store: TelemetryStore, registry: ModelRegistry, now: datetime | None
         # Old capacity must never lead to advice.
         reason = "Risk needs current demand and capacity readings from SCADA"
         return Picture(now, state, forecast, made_at, None, reason)
-    if online.held_back or state.fields[DEMAND].held_back:
+    if online.held_back or available.held_back or state.fields[DEMAND].held_back:
         # A rejected reading may be the first sign of a trip.
         reason = "Risk is paused while a new demand or capacity reading is confirmed"
         return Picture(now, state, forecast, made_at, None, reason)
     try:
         bundle = registry.get(forecast.model_version)
+        if bundle.simulated != state.simulated:
+            raise NoModel
         variant = WEATHER if forecast.weather_used else NO_WEATHER
         uncertainty = {p.gap: bundle.fits[variant, p.gap].uncertainty for p in forecast.points}
     except (NoModel, KeyError):
-        return Picture(now, state, forecast, made_at, None, "The forecast model is missing")
+        return Picture(now, state, forecast, made_at, None, "No forecast model fits these readings yet")
     # Hours that have already ended no longer matter.
     current = tuple(p for p in forecast.points if p.target_hour + timedelta(hours=1) > now)
     situation = Situation(
@@ -245,9 +248,7 @@ def _forecast_view(seen: Picture, before: Evaluation | None, planned: Evaluation
         plain, plan = by_hour.get(point.target_hour), by_plan.get(point.target_hour)
         views[point.target_hour] = HourView(
             hour=to_local(point.target_hour),
-            hours_ahead=int((point.target_hour - seen.now) / timedelta(hours=1)) + 1
-            if point.target_hour > seen.now
-            else 0,
+            hours_ahead=max(0, ceil((point.target_hour - seen.now) / timedelta(hours=1))),
             expected_mw=point.expected_mw,
             lower_mw=point.lower_mw,
             upper_mw=point.upper_mw,

@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import asyncio
 from datetime import date, datetime
+from typing import Annotated
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Path
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -17,7 +18,7 @@ from app.operations.plan import (
     PlanChanged,
     PlanStore,
     actions_of,
-    check,
+    accept,
     evaluate,
 )
 from app.operations.stream import LiveHub
@@ -45,10 +46,11 @@ class ActionInput(BaseModel):
 
 class PlanTest(BaseModel):
     actions: list[ActionInput] = Field(max_length=20)
+    replaces: int = Field(0, ge=0, description="The plan version this one is based on")
 
 
 class PlanSave(PlanTest):
-    replaces: int = Field(ge=0, description="The plan version this one was based on")
+    replaces: int = Field(ge=0, description="The plan version this one is based on")
     author: str = Field(default="Control room", min_length=1, max_length=80)
     note: str = Field(default="", max_length=300)
 
@@ -62,6 +64,8 @@ class PlanTestHour(BaseModel):
 
 
 class PlanTestResult(BaseModel):
+    # From the WGDSS simulator, not from T&TEC.
+    simulated: bool
     actions: list[ActionView]
     hours: list[PlanTestHour]
     highest_chance_percent: float
@@ -147,16 +151,13 @@ async def test_plan(request: PlanTest) -> PlanTestResult:
 
 
 def _test(request: PlanTest) -> PlanTestResult:
-    actions = [item.action() for item in request.actions]
     seen = picture(TelemetryStore(), registry)
-    try:
-        check(actions, seen.now)
-    except InvalidPlan as exc:
-        raise HTTPException(422, str(exc)) from exc
+    actions = _accept(request, PlanStore(), seen.now)
     if seen.situation is None:
         raise HTTPException(409, seen.risk_reason or "Current readings are needed to test a plan")
     result = evaluate(seen.situation, actions)
     return PlanTestResult(
+        simulated=seen.state.simulated,
         actions=action_views(result, actions),
         hours=[
             PlanTestHour(
@@ -179,24 +180,24 @@ async def save_plan(request: PlanSave) -> Saved:
     """Share a plan with every screen. This never sends anything to SCADA."""
 
     saved = await asyncio.to_thread(_save, request)
-    await hub.refresh()
+    hub.nudge()
     return saved
 
 
-def _save(request: PlanSave) -> Saved:
-    now = utc_now()
-    store = PlanStore()
-    actions = [item.action() for item in request.actions]
-    # Starts already in the shared plan may be kept after their start time.
+def _accept(request: PlanTest, store: PlanStore, now: datetime) -> list[Action]:
+    current = store.current()
+    shared = actions_of(current) if current and current.id == request.replaces else []
     try:
-        known = []
-        current = store.current()
-        if current is not None and current.id == request.replaces:
-            known = actions_of(current)
-        check(actions, now, frozenset(known))
-        plan = store.save(request.replaces, actions, request.author, request.note, now)
+        return accept([item.action() for item in request.actions], now, shared)
     except InvalidPlan as exc:
         raise HTTPException(422, str(exc)) from exc
+
+
+def _save(request: PlanSave) -> Saved:
+    now, store = utc_now(), PlanStore()
+    actions = _accept(request, store, now)
+    try:
+        plan = store.save(request.replaces, actions, request.author, request.note, now)
     except PlanChanged as exc:
         raise HTTPException(409, str(exc)) from exc
     return Saved(version=plan.id)
@@ -209,7 +210,9 @@ async def get_days() -> list[StoredDay]:
 
 
 @router.get("/history/days/{day}", response_model=DayRecord)
-async def get_day(day: date) -> DayRecord:
+async def get_day(
+    day: Annotated[date, Path(ge=date(2000, 1, 1), le=date(2100, 1, 1))],
+) -> DayRecord:
     """One day's readings with the forecasts and plans made during it."""
 
     record = await asyncio.to_thread(day_record, TelemetryStore(), day)

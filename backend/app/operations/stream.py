@@ -7,6 +7,7 @@ import json
 import logging
 import time
 from collections.abc import AsyncIterator, Callable
+from contextlib import suppress
 
 from app.operations.overview import Overview
 from app.telemetry.clock import to_local, utc_now
@@ -28,7 +29,8 @@ class LiveHub:
         self.problem: str | None = None
         self._changed = asyncio.Condition()
         self._building = asyncio.Lock()
-        self._refreshed = time.monotonic()
+        self._sampled = time.monotonic()
+        self._nudge = asyncio.Event()
 
     async def refresh(self) -> None:
         """Rebuild now. Everyone is told only when something changed."""
@@ -37,14 +39,18 @@ class LiveHub:
             await self._refresh()
 
     async def _refresh(self) -> None:
+        started = time.monotonic()
+        was_stuck = started - self._sampled > STUCK_SECONDS
         try:
             body = (await asyncio.to_thread(self.build)).model_dump_json()
             problem = None
         except Exception:  # screens must learn that updates have stopped
             logger.exception("Could not build the live picture")
             body, problem = self.body, "WGDSS could not update its live picture"
-        self._refreshed = time.monotonic()
-        if body != self.body or problem != self.problem:
+        # Freshness counts from when the readings were looked at, not from when a
+        # slow build finished.
+        self._sampled = started
+        if was_stuck or body != self.body or problem != self.problem:
             async with self._changed:
                 self.body, self.problem = body, problem
                 self.version += 1
@@ -52,14 +58,21 @@ class LiveHub:
 
     async def run(self) -> None:
         while True:
+            self._nudge.clear()
             await self.refresh()
-            await asyncio.sleep(BUILD_SECONDS)
+            with suppress(TimeoutError):
+                await asyncio.wait_for(self._nudge.wait(), BUILD_SECONDS)
+
+    def nudge(self) -> None:
+        """Rebuild soon. Never waits, so a slow build cannot hold up a save."""
+
+        self._nudge.set()
 
     def message(self) -> str:
         """One update. The server time lets a screen show correct ages."""
 
         problem = self.problem
-        if time.monotonic() - self._refreshed > STUCK_SECONDS:
+        if time.monotonic() - self._sampled > STUCK_SECONDS:
             problem = "WGDSS has stopped updating its live picture"
         if problem is not None or self.body is None:
             data = json.dumps({"problem": problem or "WGDSS is starting", **self._time()})
@@ -68,7 +81,7 @@ class LiveHub:
         return f'event: overview\ndata: {{{head}, "overview": {self.body}}}\n\n'
 
     def beat(self) -> str:
-        if time.monotonic() - self._refreshed > STUCK_SECONDS:
+        if time.monotonic() - self._sampled > STUCK_SECONDS:
             return self.message()
         return f"event: beat\ndata: {json.dumps(self._time())}\n\n"
 

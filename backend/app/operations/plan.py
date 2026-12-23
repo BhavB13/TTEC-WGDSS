@@ -6,9 +6,11 @@ Nothing here can control plant. A plan is a shared note with arithmetic.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from collections import Counter
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from itertools import product
+from math import prod
 
 import numpy as np
 from sqlalchemy import select
@@ -157,14 +159,17 @@ def blocks() -> tuple[Block, ...]:
     return tuple(found)
 
 
-def check(actions: list[Action], now: datetime, already_shared: frozenset = frozenset()) -> None:
-    """Refuse a plan that could never be carried out.
+def accept(actions: list[Action], now: datetime, shared: list[Action] = ()) -> list[Action]:
+    """Return the plan as WGDSS will use it, or refuse it.
 
-    A start that is already in the shared plan may stay after its start time.
+    A start that is already in the shared plan keeps its original time. Any other
+    start that is a few minutes old begins now, so its lead time is never cut.
     """
 
     known = {block.id: block for block in blocks()}
     units: dict[str, int] = {}
+    kept = Counter(shared)
+    accepted = []
     for action in actions:
         block = known.get(action.block_id)
         if block is None:
@@ -174,21 +179,22 @@ def check(actions: list[Action], now: datetime, already_shared: frozenset = froz
         units[block.id] = units.get(block.id, 0) + action.units
         if units[block.id] > block.available_units:
             raise InvalidPlan(f"{block.label} has only {block.available_units} units to start")
-        if action in already_shared:
+        if kept[action] > 0:
+            kept[action] -= 1
+            accepted.append(action)
             continue
         if action.start_at < now - timedelta(minutes=5):
             raise InvalidPlan("The start time has already passed")
         if action.start_at > now + timedelta(hours=24):
             raise InvalidPlan("Plan starts within the next 24 hours")
+        accepted.append(replace(action, start_at=max(action.start_at, now)))
+    return accepted
 
 
 def evaluate(situation: Situation, actions: list[Action]) -> Evaluation:
     known = {block.id: block for block in blocks()}
-    headroom = (
-        None
-        if situation.available_mw is None
-        else max(0.0, situation.available_mw - situation.online_mw)
-    )
+    unknown = situation.available_mw is None
+    headroom = 0.0 if unknown else max(0.0, situation.available_mw - situation.online_mw)
     planned, problems, counted_mw = [], [], 0.0
     for action in sorted(actions, key=lambda item: item.start_at):
         block = known.get(action.block_id)
@@ -203,10 +209,12 @@ def evaluate(situation: Situation, actions: list[Action]) -> Evaluation:
             status, counted = "CHECK", False
         else:
             status = "STARTING" if action.start_at <= situation.now else "PLANNED"
-            counted = headroom is None or counted_mw + size <= headroom + 1e-6
+            counted = counted_mw + size <= headroom + 1e-6
             if not counted:
                 problems.append(
-                    f"{block.label} is not counted: only {headroom:.0f} MW more is available"
+                    f"{block.label} is not counted: available capacity is not known"
+                    if unknown
+                    else f"{block.label} is not counted: only {headroom:.0f} MW more is available"
                 )
         if counted:
             counted_mw += size
@@ -217,7 +225,8 @@ def evaluate(situation: Situation, actions: list[Action]) -> Evaluation:
             + sum(
                 item.total_mw
                 for item in planned
-                if item.counted and item.online_at <= max(point.target_hour, situation.now)
+                # Not before the hour begins, or part of that hour is uncovered.
+                if item.counted and item.online_at <= point.target_hour
             )
             for point in situation.forecast.points
         ]
@@ -245,7 +254,7 @@ def evaluate(situation: Situation, actions: list[Action]) -> Evaluation:
 
 
 def suggest(situation: Situation) -> list[Action]:
-    """The smallest set of starts that brings every hour below the watch level.
+    """The fewest megawatts that bring every hour below the watch level.
 
     When nothing can, the set that leaves the fewest risky hours. Starts are as
     late as the first risky hour allows.
@@ -258,38 +267,60 @@ def suggest(situation: Situation) -> list[Action]:
         return []
     needed_by = risky[0].target_hour
     usable = [block for block in blocks() if block.available_units > 0]
-    options, combinations = [], 1
-    for block in usable:
-        if combinations * (block.available_units + 1) > MAX_COMBINATIONS:
-            break
-        combinations *= block.available_units + 1
-        options.append(range(block.available_units + 1))
-    best: tuple[tuple, list[Action]] | None = None
-    for counts in product(*options):
-        if not any(counts):
-            continue
-        actions = [
+
+    def starts(counts) -> list[Action]:
+        return [
             Action(
                 block.id,
                 units,
                 max(situation.now, needed_by - timedelta(minutes=block.lead_minutes)),
             )
-            for block, units in zip(usable, counts, strict=False)
+            for block, units in zip(usable, counts, strict=True)
             if units
         ]
-        result = evaluate(situation, actions)
+
+    def score(counts) -> tuple:
+        result = evaluate(situation, starts(counts))
         if result.problems:
-            continue
+            return (2,)
         still = sum(hour.chance_short_percent >= 100 * watch for hour in result.hours)
         total = sum(item.total_mw for item in result.actions)
         area = sum(hour.chance_short_percent for hour in result.hours)
-        score = (0, total, sum(counts), area) if still == 0 else (1, still, area, total)
-        if best is None or score < best[0]:
-            best = (score, actions)
-    if best is None:
-        return []
-    improved = sum(h.chance_short_percent for h in evaluate(situation, best[1]).hours)
-    return best[1] if improved < sum(h.chance_short_percent for h in before.hours) - 0.1 else []
+        return (0, total, sum(counts), area) if still == 0 else (1, still, area, total)
+
+    nothing = (0,) * len(usable)
+    if prod(block.available_units + 1 for block in usable) <= MAX_COMBINATIONS:
+        best = min(product(*(range(b.available_units + 1) for b in usable)), key=score)
+    else:
+        best = _step_by_step(usable, nothing, score)
+    improved = sum(hour.chance_short_percent for hour in evaluate(situation, starts(best)).hours)
+    worth_it = improved < sum(hour.chance_short_percent for hour in before.hours) - 0.1
+    return starts(best) if worth_it else []
+
+
+def _step_by_step(usable, counts, score):
+    """For very many blocks: add the most helpful unit, then drop spare ones.
+
+    Considers every block, but may use a little more than the least possible.
+    """
+
+    def neighbours(current, step):
+        for index, block in enumerate(usable):
+            if 0 <= current[index] + step <= block.available_units:
+                yield (*current[:index], current[index] + step, *current[index + 1 :])
+
+    while score(counts)[0] == 1:
+        # An added unit may only help together with the next one.
+        options = [item for item in neighbours(counts, 1) if score(item)[0] != 2]
+        if not options:
+            break
+        counts = min(options, key=score)
+    while score(counts)[0] == 0:
+        fewer = [item for item in neighbours(counts, -1) if score(item)[0] == 0]
+        if not fewer:
+            break
+        counts = min(fewer, key=score)
+    return counts
 
 
 class PlanStore:

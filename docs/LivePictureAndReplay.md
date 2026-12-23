@@ -20,7 +20,7 @@ The state decides what WGDSS will say:
 |---|---|---|
 | `LIVE` | Yes | Yes |
 | `DELAYED`, readings late | Yes | Yes, with the time capacity was read |
-| `DELAYED`, a new demand or capacity reading is unconfirmed | Yes | Paused |
+| `DELAYED`, a new demand, online or available capacity reading is unconfirmed | Yes | Paused |
 | `REPLAY`, no recent demand | Up to 2 hours old, then none | None |
 
 In `REPLAY` the picture still holds the last good readings with their times, and
@@ -43,9 +43,11 @@ and every version is kept. Saving fails if someone else saved first.
 - A start counts only for hours that begin after it is online.
 - Once a start should be online, SCADA's capacity reading is trusted instead, so
   it is never counted twice.
-- Starts beyond SCADA's available capacity are not counted.
-- The suggestion is the smallest set of starts that brings every hour below the
-  watch level, begun as late as the first risky hour allows.
+- Starts beyond SCADA's available capacity are not counted. When that reading is
+  missing, no start is counted.
+- The suggestion uses the fewest megawatts that bring every hour below the watch
+  level, begun as late as the first risky hour allows. With thousands of possible
+  combinations it searches step by step and may use slightly more.
 
 Reserve target, risk levels, block sizes and start times are placeholders until
 T&TEC confirms them. Nothing in WGDSS can control plant.
@@ -58,5 +60,6 @@ T&TEC confirms them. Nothing in WGDSS can control plant.
 | `GET /api/v1/history/days/{day}` | That day's readings, forecasts and plans |
 
 A past day shows the forecasts WGDSS stored at the time. They are never
-recreated afterwards, because a newer model would look better than it was. Days
+recreated afterwards, because a newer model would look better than it was. The
+last forecast of the night before is included to cover the first minutes. Days
 imported from exports have hourly readings and no forecasts.

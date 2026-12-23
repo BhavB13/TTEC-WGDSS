@@ -16,6 +16,7 @@ from app.telemetry.store import TelemetryStore
 
 STEP = timedelta(minutes=5)
 MIN_REPLAY_HOURS = 20
+USABLE = ("GOOD", "UNCERTAIN")
 
 
 def day_bounds(day: date) -> tuple[datetime, datetime]:
@@ -52,7 +53,7 @@ def day_record(store: TelemetryStore, day: date) -> dict[str, object] | None:
         readings = [
             (row.observed_at, row.value)
             for row in store.readings(name, start, end)
-            if row.value is not None and row.status != "REJECTED" and row.observed_at < end
+            if row.value is not None and row.status in USABLE and row.observed_at < end
         ]
         if readings:
             # The last reading in each five minutes. The peak is kept separately
@@ -91,6 +92,9 @@ def day_record(store: TelemetryStore, day: date) -> dict[str, object] | None:
                 .order_by(LoadForecastRun.created_at, LoadForecastRun.id)
             )
         )
+    # The last forecast of the night before covers the first minutes of the day.
+    night_before = [run for run in runs if run.created_at < start][-1:]
+    runs = night_before + [run for run in runs if run.created_at >= start]
     return {
         "day": day,
         "fields": fields,

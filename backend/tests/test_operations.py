@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from datetime import date, datetime, timedelta
 
 import numpy as np
@@ -30,14 +31,14 @@ from app.operations.plan import (
     PlanStore,
     Situation,
     actions_of,
-    check,
+    accept,
     evaluate,
     still_relevant,
     suggest,
 )
 from app.telemetry.client import RawReading
 from app.telemetry.fields import AVAILABLE, DEMAND, FIELDS, ONLINE, SPIN, TEMPERATURE, tag_map
-from app.telemetry.store import LIVE_SOURCE, TelemetryStore
+from app.telemetry.store import LIVE_SOURCE, SIMULATOR_SOURCE, TelemetryStore
 
 NOW = datetime(2026, 5, 20, 18, 20)  # 2:20 pm in Trinidad
 ISSUE = NOW.replace(minute=0)
@@ -143,11 +144,39 @@ def test_impossible_plans_are_refused():
         (Action(SMALL, 1, NOW + timedelta(hours=30)), "24 hours"),
     ):
         with pytest.raises(InvalidPlan, match=words):
-            check([action], NOW)
-    shared = Action(SMALL, 1, NOW - timedelta(hours=1))
-    check([shared], NOW, frozenset([shared]))
+            accept([action], NOW)
     with pytest.raises(InvalidPlan, match="only 3 units"):
-        check([Action(SMALL, 2, NOW), Action(SMALL, 2, NOW)], NOW)
+        accept([Action(SMALL, 2, NOW), Action(SMALL, 2, NOW)], NOW)
+
+
+def test_starts_cannot_be_backdated_or_copied_into_the_past():
+    # A few minutes old means now, so the full lead time still applies.
+    assert accept([Action(SMALL, 1, NOW - timedelta(minutes=4))], NOW) == [Action(SMALL, 1, NOW)]
+    shared = Action(SMALL, 1, NOW - timedelta(hours=1))
+    assert accept([shared], NOW, [shared]) == [shared]
+    with pytest.raises(InvalidPlan, match="already passed"):
+        accept([shared, shared], NOW, [shared])
+
+
+def test_nothing_is_credited_to_the_hour_underway_or_without_known_headroom():
+    due = Action(SMALL, 1, NOW - timedelta(minutes=19))  # online at 2:21, during the 2 pm hour
+    result = evaluate(make_situation(), [due])
+    assert result.hours[0].capacity_mw == 1100
+    assert result.hours[1].capacity_mw == 1115
+    unknown = evaluate(make_situation(available=None), [Action(SMALL, 1, NOW)])
+    assert {hour.capacity_mw for hour in unknown.hours} == {1100}
+    assert "not known" in unknown.problems[0]
+    assert suggest(make_situation(peak_mw=1070, available=None)) == []
+
+
+def test_every_block_is_considered_however_many_there_are(monkeypatch):
+    # Only the last, largest block fits both the need and the headroom.
+    sizes = ",".join(["300"] * 11 + ["60"])
+    monkeypatch.setattr(settings, "CAPACITY_PLAN_HEAVY_BLOCKS_MW", sizes)
+    situation = make_situation(peak_mw=1115, available=1160)
+    actions = suggest(situation)
+    assert [item.block_id for item in actions] == ["heavy-start-12"]
+    assert evaluate(situation, actions).short_by_mw == 0
 
 
 # -- stored data -----------------------------------------------------------
@@ -165,7 +194,7 @@ def store(monkeypatch):
 class Registry:
     def get(self, version):
         fit = GapFit("model", 0.9, UNCERTAINTY, None, {})
-        return type("Bundle", (), {"fits": {(WEATHER, gap): fit for gap in range(1, 29)}})()
+        return type("Bundle", (), {"simulated": False, "fits": {(WEATHER, gap): fit for gap in range(1, 29)}})()
 
 
 def read(store, start, end, minutes=1, changes=None):
@@ -247,6 +276,28 @@ def test_an_unconfirmed_capacity_reading_pauses_the_risk(store):
     assert not seen.suggestion.available
 
 
+def test_a_falling_availability_reading_pauses_suggestions(store):
+    read(store, NOW - timedelta(minutes=30), NOW, changes={(AVAILABLE, NOW): 500.0})
+    ForecastService(telemetry=store, registry=Registry()).save(make_forecast(1090), NOW)
+    seen = build_overview(store, Registry(), NOW)
+    assert not seen.suggestion.available and "confirmed" in seen.risk_reason
+
+
+def test_a_forecast_from_simulated_readings_gives_no_risk_on_real_ones(store, monkeypatch):
+    read(store, NOW - timedelta(minutes=30), NOW)
+    ForecastService(telemetry=store, registry=Registry()).save(make_forecast(1090), NOW)
+    monkeypatch.setattr(store, "collected_source", lambda: SIMULATOR_SOURCE)
+    seen = build_overview(store, Registry(), NOW)
+    assert not seen.suggestion.available and seen.forecast.hours[0].risk is None
+
+
+def test_hours_ahead_at_the_exact_hour(store):
+    read(store, ISSUE - timedelta(minutes=30), ISSUE)
+    ForecastService(telemetry=store, registry=Registry()).save(make_forecast(), ISSUE)
+    seen = build_overview(store, Registry(), ISSUE)
+    assert [hour.hours_ahead for hour in seen.forecast.hours[:3]] == [0, 1, 2]
+
+
 def test_when_scada_stops_only_an_earlier_day_is_offered(store):
     read(store, NOW - timedelta(hours=40), NOW, minutes=5)
     ForecastService(telemetry=store, registry=Registry()).save(make_forecast(1090), NOW)
@@ -268,15 +319,25 @@ def test_a_past_day_shows_readings_with_the_forecasts_made_then(store):
     made = datetime(2026, 5, 19, 12)
     service.save(make_forecast(1040, issue=made), made + timedelta(minutes=1))
     service.save(make_forecast(1050), NOW)
+    midnight = datetime(2026, 5, 19, 4)
+    for minutes in (70, 10):  # two from the night before, of which only the last is needed
+        issue = (midnight - timedelta(minutes=minutes)).replace(minute=0)
+        service.save(make_forecast(1000 + minutes, issue=issue), midnight - timedelta(minutes=minutes))
     day = day_record(store, date(2026, 5, 19))
     assert len(day["hourly_demand"]) >= 20
     assert len(day["fields"][DEMAND]["points"]) <= 288
     assert {point["at"].date() for point in day["fields"][DEMAND]["points"]} == {day["day"]}
     # Thinning to five minutes must not hide the true peak.
     assert day["fields"][DEMAND]["highest"]["value"] == 1009.0
-    assert [run["hours"][4]["expected_mw"] for run in day["forecasts"]] == [1040]
+    assert [run["hours"][4]["expected_mw"] for run in day["forecasts"]] == [1010, 1040]
     assert day_record(store, date(2026, 1, 1)) is None
     api.DayRecord(**day)
+
+
+def test_an_unconfirmed_jump_is_not_a_days_peak(store):
+    end = datetime(2026, 5, 20, 3, 59)
+    read(store, end - timedelta(hours=3), end, changes={(DEMAND, end): 1700.0})
+    assert day_record(store, date(2026, 5, 19))["fields"][DEMAND]["highest"]["value"] < 1010
 
 
 def test_imported_days_are_replayed_by_the_hour(store):
@@ -331,6 +392,19 @@ def test_saving_reports_conflicts_and_bad_input(server):
     assert api._save(request(replaces=1)).version == 2
 
 
+def test_a_shared_start_under_way_can_be_tested_as_well_as_saved(server, monkeypatch):
+    read(server, NOW - timedelta(minutes=30), NOW)
+    ForecastService(telemetry=server, registry=Registry()).save(make_forecast(1070), NOW)
+    PlanStore(server.session_factory).save(
+        0, [Action(SMALL, 1, NOW - timedelta(minutes=10))], "Shift A", "", NOW
+    )
+    under_way = request(start="2026-05-20T14:10:00", replaces=1)
+    result = api._test(under_way)
+    assert result.actions[0].status == "STARTING"
+    assert result.simulated is False
+    assert api._save(under_way).version == 2
+
+
 # -- pushed updates --------------------------------------------------------
 
 
@@ -371,8 +445,36 @@ def test_screens_get_changes_beats_and_problems(monkeypatch):
         state["n"] = 3
         await hub.refresh()
         assert (await anext(screen)).startswith("event: overview")
-        monkeypatch.setattr(stream, "STUCK_SECONDS", -1)
+        hub._sampled -= stream.STUCK_SECONDS + 1
         assert "stopped updating" in await anext(screen)
+        await hub.refresh()  # the same picture as before, but screens must hear it is back
+        assert (await anext(screen)).startswith("event: overview")
+
+    asyncio.run(scenario())
+
+
+def test_a_slow_build_is_not_called_fresh_and_never_blocks_a_save(monkeypatch):
+    monkeypatch.setattr(stream, "STUCK_SECONDS", 0.05)
+    monkeypatch.setattr(stream, "BUILD_SECONDS", 30)
+    builds = []
+
+    def build():
+        builds.append(1)
+        time.sleep(0.1)
+        return Body({"n": 1})
+
+    async def scenario():
+        hub = stream.LiveHub(build)
+        await hub.refresh()
+        assert "stopped updating" in hub.message()
+        loop = asyncio.create_task(hub.run())
+        await asyncio.sleep(0.15)
+        before = time.monotonic()
+        hub.nudge()
+        assert time.monotonic() - before < 0.05
+        await asyncio.sleep(0.2)
+        assert len(builds) == 3  # the nudge did not wait for the next round
+        loop.cancel()
 
     asyncio.run(scenario())
 
