@@ -91,7 +91,7 @@ if (-not (Test-Path $backendPython)) {
 else {
     $dependencyCheckSucceeded = $true
     try {
-        & $backendPython -c "import fastapi, sqlalchemy, uvicorn" 2>$null
+        & $backendPython -c "import fastapi, sqlalchemy, uvicorn, numpy, sklearn, scipy" 2>$null
         $dependencyCheckSucceeded = $?
         $exitCodeVariable = Get-Variable -Name LASTEXITCODE -ErrorAction SilentlyContinue
         if ($null -ne $exitCodeVariable -and $exitCodeVariable.Value -ne 0) {
@@ -116,11 +116,16 @@ if ($null -eq $npmCommand) {
     throw "npm was not found. Install the current Node.js LTS release and run this launcher again."
 }
 
-if (-not (Test-Path (Join-Path $frontendDirectory "node_modules"))) {
+# npm leaves this file behind. A newer lock file means the packages changed.
+$installedPackages = Join-Path $frontendDirectory "node_modules\.package-lock.json"
+$wantedPackages = Join-Path $frontendDirectory "package-lock.json"
+$packagesCurrent = (Test-Path $installedPackages) -and
+    (Get-Item $installedPackages -Force).LastWriteTime -ge (Get-Item $wantedPackages).LastWriteTime
+if (-not $packagesCurrent) {
     Push-Location $frontendDirectory
     try {
         Invoke-CheckedCommand {
-            & $npmCommand.Source install
+            & $npmCommand.Source ci
         } "Frontend dependency installation failed."
     }
     finally {

@@ -1,4 +1,3 @@
-import asyncio
 import socket
 import threading
 import time
@@ -16,8 +15,6 @@ from pydantic import ValidationError
 from app.core.config import Settings
 from app.models import Base
 from app.models.telemetry import TelemetryClean, TelemetryRaw
-from app.providers.grid_provider_factory import create_grid_provider
-from app.providers.scada_api_grid_provider import ScadaApiGridProvider
 from app.simulator.scada_api import Faults, ScadaSimulator, create_app
 from app.telemetry.client import RawReading, ReadingBatch, ScadaApiClient, ScadaApiError
 from app.telemetry.collector import TelemetryCollector
@@ -188,8 +185,6 @@ def test_spike_is_held_back_then_rejected_but_kept_raw(system):
     assert demand.held_back == ("unconfirmed_jump",)
     # The old value is still shown, but never as a current one.
     assert system.state().state is DataState.DELAYED
-    status = asyncio.run(ScadaApiGridProvider(system.store, system.clock).get_grid_status())
-    assert status.quality_status == "STALE"
     system.poll()
     assert system.state().fields[DEMAND].held_back == ()
     spike = (TelemetryClean.field == DEMAND, TelemetryClean.status == "REJECTED")
@@ -271,24 +266,6 @@ def test_simulated_and_real_readings_never_mix(system):
     assert "separate database" in system.collector.health.last_error
 
 
-@pytest.mark.asyncio
-async def test_grid_provider_serves_live_and_refuses_old_data(system):
-    system.collector.collect_once()
-    provider = ScadaApiGridProvider(system.store, system.clock)
-    status = await provider.get_grid_status()
-    assert status.quality_status == "GOOD"
-    assert status.timestamp.utcoffset() == timedelta(hours=-4)
-    system.clock.advance(minutes=30)
-    with pytest.raises(RuntimeError, match="No recent SCADA reading"):
-        await provider.get_grid_status()
-
-
-@pytest.mark.parametrize("name", ["scada", "historian"])
-def test_unconfigured_connectors_still_fail_closed(name):
-    with pytest.raises(RuntimeError, match="no live connector"):
-        create_grid_provider(name)
-
-
 def test_whole_path_over_real_http(system):
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
@@ -313,8 +290,6 @@ def test_whole_path_over_real_http(system):
         assert system.count(TelemetryRaw) == 5 * 361
         assert system.state().state is DataState.LIVE
         assert system.state().simulated is True
-        status = asyncio.run(ScadaApiGridProvider(system.store, system.clock).get_grid_status())
-        assert "Mock" in status.source_provider
         wrong = Settings(_env_file=None, SCADA_API_TOKEN="wrong", **values)
         with pytest.raises(ScadaApiError, match="HTTP 401"):
             ScadaApiClient(wrong).fetch([tag_map()[DEMAND]], START, START)

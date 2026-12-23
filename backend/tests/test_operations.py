@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 
 import numpy as np
@@ -167,6 +168,22 @@ def test_nothing_is_credited_to_the_hour_underway_or_without_known_headroom():
     assert {hour.capacity_mw for hour in unknown.hours} == {1100}
     assert "not known" in unknown.problems[0]
     assert suggest(make_situation(peak_mw=1070, available=None)) == []
+
+
+def test_an_hour_too_soon_to_help_does_not_inflate_the_suggestion():
+    situation = make_situation(peak_mw=1200, peak_hour=0)
+    later = make_forecast(1070, 6).points[6]  # one unit is enough for this hour
+    points = situation.forecast.points
+    forecast = replace(situation.forecast, points=(*points[:6], later, *points[7:]))
+    situation = replace(situation, forecast=forecast)
+    actions = suggest(situation)
+    assert [(item.block_id, item.units) for item in actions] == [(SMALL, 1)]
+    result = evaluate(situation, actions)
+    assert result.too_late == (points[0].target_hour,)
+    assert result.highest_chance_percent < 20 and result.short_by_mw == 0
+    assert result.hours[0].level == "ACT"  # still shown for what it is
+    only_now = make_situation(peak_mw=1200, peak_hour=0)
+    assert suggest(only_now) == [] and evaluate(only_now, []).too_late
 
 
 def test_every_block_is_considered_however_many_there_are(monkeypatch):

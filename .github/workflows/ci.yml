@@ -2,7 +2,7 @@ name: WGDSS CI
 
 on:
   push:
-    branches: ["main", "codex/**"]
+    branches: ["main", "codex/**", "overhaul/**"]
   pull_request:
 
 jobs:
@@ -19,7 +19,7 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements-dev.txt
       - run: pip install -r requirements-dev.txt
-      - run: ruff check app scripts tests
+      - run: ruff check .
       - run: pip-audit -r requirements.txt
       - run: pytest -q
       - run: DATABASE_URL=sqlite:///./ci-migration.db alembic upgrade head

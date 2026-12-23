@@ -13,20 +13,16 @@ from fastapi.responses import JSONResponse
 from starlette.responses import Response
 
 from app.api.live import hub as live_hub
-from app.api.dashboard import router as dashboard_router
-from app.api.storm import router as storm_router
 from app.api.router import api_router
 from app.core.config import settings
 from app.core.logging_config import configure_logging
 from app.database.init_db import initialize_database
-from app.services.calibration_import_service import CalibrationImportService
-from app.services.demo_replay_service import DemoReplayService
-from app.services.frozen_snapshot_model_service import FrozenSnapshotModelService
 from app.forecasting.runner import start_forecasting
 from app.telemetry.collector import start_collector
 
 configure_logging()
 logger = logging.getLogger(__name__)
+VERSION = "2.0.0"
 
 
 @asynccontextmanager
@@ -34,30 +30,6 @@ async def lifespan(app: FastAPI):
     logger.info("Starting %s", settings.APP_NAME)
     if settings.DATABASE_AUTO_CREATE:
         initialize_database()
-
-    if settings.CALIBRATION_AUTO_IMPORT and settings.CALIBRATION_DATA_ZIP_PATH:
-        import_service = CalibrationImportService()
-        try:
-            import_service.import_archive_if_present(settings.CALIBRATION_DATA_ZIP_PATH)
-        except Exception:  # pragma: no cover - startup resilience
-            logger.exception("Calibration import skipped")
-    if settings.DEMO_REPLAY_ENABLED and settings.DEMO_REPLAY_AUTO_SEED:
-        try:
-            row_count = DemoReplayService().ensure_seeded()
-            logger.info("Demo replay dataset ready with %s hourly observations", row_count)
-        except Exception:  # pragma: no cover - startup resilience
-            logger.exception("Demo replay dataset initialization skipped")
-    artifact_path = settings.FROZEN_DEMAND_MODEL_ARTIFACT_PATH.strip()
-    if artifact_path:
-        try:
-            metadata = FrozenSnapshotModelService(artifact_path).metadata()
-            logger.info(
-                "Frozen demand artifact preload status: %s (%s)",
-                metadata.status,
-                metadata.artifact_hash or "no hash",
-            )
-        except Exception:  # pragma: no cover - startup resilience
-            logger.exception("Frozen demand artifact preload skipped")
     tasks = [task for task in (start_collector(), start_forecasting()) if task is not None]
     tasks.append(asyncio.create_task(live_hub.run(), name="live-picture"))
     yield
@@ -71,7 +43,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title=settings.APP_NAME,
-    version="0.1.0",
+    version=VERSION,
     description="Weather-Based Generation Decision Support System",
     lifespan=lifespan,
 )
@@ -116,7 +88,8 @@ def _apply_response_headers(
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"
     if request.url.path.startswith("/api"):
-        response.headers["Cache-Control"] = "no-store"
+        # Map pictures set their own.
+        response.headers.setdefault("Cache-Control", "no-store")
 
 
 @app.exception_handler(Exception)
@@ -167,27 +140,11 @@ app.include_router(
     prefix=settings.API_V1_PREFIX,
 )
 
-# Backward-compatible aliases used by the current frontend. New integrations
-# should use the versioned routes under API_V1_PREFIX.
-app.include_router(
-    dashboard_router,
-    prefix="/api",
-    tags=["dashboard"],
-    include_in_schema=False,
-)
-
-app.include_router(
-    storm_router,
-    prefix="/api",
-    tags=["storm"],
-    include_in_schema=False,
-)
-
 
 @app.get("/", tags=["root"])
 async def root():
     return {
         "application": settings.APP_NAME,
-        "version": "0.1.0",
+        "version": VERSION,
         "status": "running",
     }

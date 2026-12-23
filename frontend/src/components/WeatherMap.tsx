@@ -21,37 +21,33 @@ import {
   loadCenters,
   substations,
   transmissionLines,
+  type InfrastructurePoint,
 } from "../data/infrastructureLayers";
 import { trinidadAndTobagoBoundary } from "../data/trinidadAndTobagoBoundary";
-import { getLiveCurrentWeather, getStormTracking } from "../services/api";
-import type {
-  DashboardSnapshot,
-  TemperatureSample,
-  WeatherData,
-} from "../types/dashboard";
-import type { StormSystem, StormTrackingSnapshot } from "../types/storm";
+import { API, getStorms } from "../lib/api";
+import { useFetch } from "../lib/useFetch";
+import type { WeighedWeather } from "../lib/weather";
+import type { TemperatureSample, WeatherData } from "../types/weather";
+import type { StormSystem } from "../types/storm";
 import WindFlowLayer from "./WindFlowLayer";
+
 interface WeatherMapProps {
-  className?: string;
-  weather: DashboardSnapshot["weather"];
-  liveSamplingEnabled?: boolean;
+  weather: WeatherData | null;
+  weighed: WeighedWeather | null;
 }
 
 const DEFAULT_CENTER: [number, number] = [10.6918, -61.2225];
 const WIND_DIRECTION_MARKER_POSITION: [number, number] = [11.28, -61.28];
-const DEFAULT_ZOOM = 8;
+const DEFAULT_ZOOM = 9;
 const ATLANTIC_OVERVIEW_MIN_ZOOM = 3;
-const GIBS_CLOUD_SYSTEMS_LAYER = "GOES-East_ABI_Band13_Clean_Infrared";
-const GIBS_CLOUD_SYSTEMS_TILESET = "GoogleMapsCompatible_Level6";
-const GIBS_PRECIP_LAYER = "IMERG_Precipitation_Rate_30min";
-const GIBS_PRECIP_TILESET = "GoogleMapsCompatible_Level6";
-const GIBS_BASE_LAYER = "BlueMarble_ShadedRelief_Bathymetry";
-const GIBS_BASE_TILESET = "GoogleMapsCompatible_Level8";
-const CLOUD_SYSTEMS_LAYER_NAME = "Cloud Systems";
-const CLOUDS_LATEST = "default";
-const RAIN_LATEST = "default";
+const CLOUDS = "Cloud (latest satellite)";
+const RAIN = "Rainfall (latest satellite)";
+const WIND = "Wind direction now";
+const WIND_FLOW = "Wind flow now";
+const POINTS = "Weather points and their weight";
+const STORMS = "Hurricanes and tropical storms";
 const CLOUD_REFRESH_INTERVAL_MS = 10 * 60 * 1000;
-const TEMPERATURE_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
+const STORM_REFRESH_MS = 15 * 60 * 1000;
 const BASE_TILE_LAYER_OPTIONS = {
   keepBuffer: 6,
   updateInterval: 100,
@@ -76,16 +72,20 @@ const CLOUD_TILE_LAYER_OPTIONS = {
   noWrap: true,
 } as const;
 
-function buildCloudSystemsUrl(timeToken: string): string {
-  return `https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/${GIBS_CLOUD_SYSTEMS_LAYER}/default/${timeToken}/${GIBS_CLOUD_SYSTEMS_TILESET}/{z}/{y}/{x}.png`;
-}
+// Pictures come through the WGDSS server, so only it needs internet access.
+const tiles = (layer: string) => `${API}/map/tiles/${layer}/{z}/{x}/{y}`;
 
-function buildPrecipitationUrl(timeToken: string): string {
-  return `https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/${GIBS_PRECIP_LAYER}/default/${timeToken}/${GIBS_PRECIP_TILESET}/{z}/{y}/{x}.png`;
-}
-
-function buildSatelliteBaseUrl(): string {
-  return `https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/${GIBS_BASE_LAYER}/default/${GIBS_BASE_TILESET}/{z}/{y}/{x}.jpeg`;
+/** The layers this person last had on, so they survive a change of tab. */
+const LAYERS_KEY = "wgdss-map-layers";
+const BASE_KEY = "wgdss-map-base";
+function savedLayers(): Set<string> {
+  try {
+    const saved = JSON.parse(localStorage.getItem(LAYERS_KEY) ?? "null") as unknown;
+    if (Array.isArray(saved)) return new Set(saved as string[]);
+  } catch {
+    // Fall back to the usual layers.
+  }
+  return new Set([CLOUDS, RAIN, WIND, POINTS]);
 }
 
 type PinStyle = "generation" | "substation" | "load";
@@ -170,26 +170,22 @@ function getCompassDirection(directionDegrees: number): string {
   return directions[Math.round(normalizedDirection / 22.5) % directions.length];
 }
 
-function temperaturePointColor(temperatureC: number): string {
-  if (temperatureC >= 32) {
-    return "#fb7185";
-  }
-  if (temperatureC >= 30) {
-    return "#fbbf24";
-  }
-  if (temperatureC >= 28) {
-    return "#34d399";
-  }
-  return "#38bdf8";
-}
+const TEMPERATURES: [number, string, string][] = [
+  [-Infinity, "#38bdf8", "under 28 °C"],
+  [28, "#34d399", "28–30"],
+  [30, "#fbbf24", "30–32"],
+  [32, "#fb7185", "32 and over"],
+];
+const temperaturePointColor = (temperature: number) =>
+  TEMPERATURES.filter(([from]) => temperature >= from).at(-1)![1];
 
 function temperaturePointRadius(
   sample: TemperatureSample,
   zoom: number,
 ): number {
-  const weightRadius = 3.5 + sample.effective_weight_percent / 5;
+  const weightRadius = 4 + sample.effective_weight_percent / 1.6;
   const zoomScale = Math.max(0.72, Math.min(1.12, 0.75 + (zoom - 6) * 0.1));
-  return Math.max(3.5, Math.min(7.2, weightRadius * zoomScale));
+  return Math.max(4, Math.min(16, weightRadius * zoomScale));
 }
 
 function windDirectionIcon(
@@ -300,15 +296,12 @@ function WindDirectionMarker({
   return (
     <Marker position={WIND_DIRECTION_MARKER_POSITION} icon={icon}>
       <Popup>
-        <div className="space-y-1 text-sm">
-          <p className="font-semibold">Current Wind Direction</p>
-          <p>
-            From {getCompassDirection(windDirection)} at {windDirection.toFixed(0)}{" "}
-            degrees
-          </p>
-          <p>{windSpeedKmh.toFixed(1)} km/h</p>
-          <p className="text-slate-400">Live source: {providerName}</p>
-        </div>
+        <b>Wind now</b>
+        <br />
+        From {getCompassDirection(windDirection)} ({windDirection.toFixed(0)}°) at{" "}
+        {windSpeedKmh.toFixed(0)} km/h
+        <br />
+        <small>Source: {providerName}</small>
       </Popup>
     </Marker>
   );
@@ -351,33 +344,26 @@ function WeatherSamplingNetwork({
             opacity={1}
             className="wgdss-weather-sample-tooltip"
           >
-            <span className="font-semibold">{sample.name}</span>
+            <b>{sample.name}</b>
             <br />
-            {sample.temperature_c.toFixed(1)}°C · Weight{" "}
-            {sample.effective_weight_percent.toFixed(1)}%
+            {sample.temperature_c.toFixed(1)} °C, weight {sample.effective_weight_percent.toFixed(1)}%
           </Tooltip>
           <Popup>
-            <div className="space-y-1 text-sm">
-              <p className="font-semibold">{sample.name}</p>
-              <p>Temperature: {sample.temperature_c.toFixed(1)}°C</p>
-              <p>Humidity: {sample.humidity_percent?.toFixed(0) ?? "--"}%</p>
-              <p>
-                Rainfall: {sample.rainfall_mm_hr?.toFixed(1) ?? "--"} mm/hr
-              </p>
-              <p>
-                Cloud cover:{" "}
-                {sample.cloud_cover_percent?.toFixed(0) ?? "--"}%
-              </p>
-              <p>Wind: {sample.wind_speed_kmh?.toFixed(1) ?? "--"} km/h</p>
-              <p>
-                Demand-exposure weight:{" "}
-                {sample.effective_weight_percent.toFixed(1)}%
-              </p>
-              <p className="text-slate-400">{sample.notes}</p>
-              <p className="text-slate-400">
-                Live display source: {sample.provider_name}
-              </p>
-            </div>
+            <b>{sample.name}</b>
+            <br />
+            Temperature {show(sample.temperature_c, 1, " °C")}
+            <br />
+            Humidity {show(sample.humidity_percent, 0, "%")}
+            <br />
+            Rain {show(sample.rainfall_mm_hr, 1, " mm/h")}
+            <br />
+            Cloud {show(sample.cloud_cover_percent, 0, "%")}
+            <br />
+            Wind {show(sample.wind_speed_kmh, 0, " km/h")}
+            <br />
+            Weight in the forecast {sample.effective_weight_percent.toFixed(1)}%
+            <br />
+            <small>{sample.notes}</small>
           </Popup>
         </CircleMarker>
       ))}
@@ -385,543 +371,300 @@ function WeatherSamplingNetwork({
   );
 }
 
-export default function WeatherMap({
-  className = "",
-  weather,
-  liveSamplingEnabled = true,
-}: WeatherMapProps) {
-  const [hurricaneEnabled, setHurricaneEnabled] = useState(false);
-  const [windFlowEnabled, setWindFlowEnabled] = useState(false);
-  const [cloudImageryStatus, setCloudImageryStatus] = useState<
-    "checking" | "ready" | "degraded"
-  >("checking");
-  const cloudLayerRef = useRef<LeafletTileLayer | null>(null);
-  const cloudTilesLoadedRef = useRef(0);
-  const [windFlowStatus, setWindFlowStatus] = useState<
-    "loading" | "active" | "error"
-  >("loading");
-  const [stormTracking, setStormTracking] = useState<StormTrackingSnapshot | null>(null);
-  const [liveTemperatureWeather, setLiveTemperatureWeather] =
-    useState<WeatherData | null>(
-      liveSamplingEnabled &&
-      (weather.weather_aggregation ?? weather.temperature_aggregation)?.samples
-        .length
-        ? weather
-        : null,
-    );
-
-  const cloudSystemsTileUrl = useMemo(
-    () => buildCloudSystemsUrl(CLOUDS_LATEST),
-    [],
+function Places({
+  kind,
+  places,
+  icon,
+}: {
+  kind: string;
+  places: InfrastructurePoint[];
+  icon: typeof loadIcon;
+}) {
+  return (
+    <LayerGroup>
+      {places.map((place) => (
+        <Marker key={place.id} position={[place.lat, place.lon]} icon={icon}>
+          <Tooltip direction="top" offset={[0, -14]}>
+            {kind}: {place.name}
+          </Tooltip>
+          <Popup>
+            <b>{place.name}</b>
+            <br />
+            {kind}, {place.region}
+          </Popup>
+        </Marker>
+      ))}
+    </LayerGroup>
   );
-  const rainfallTileUrl = useMemo(
-    () => buildPrecipitationUrl(RAIN_LATEST),
-    [],
-  );
-  const satelliteBaseUrl = useMemo(() => buildSatelliteBaseUrl(), []);
-  const windDirection =
-    weather.wind_direction_deg != null &&
-    Number.isFinite(weather.wind_direction_deg)
-      ? weather.wind_direction_deg
-      : null;
-  const temperatureAggregation =
-    liveTemperatureWeather?.weather_aggregation ??
-    liveTemperatureWeather?.temperature_aggregation ??
-    weather.weather_aggregation ??
-    weather.temperature_aggregation ??
-    null;
-  const temperatureSamples = temperatureAggregation?.samples ?? [];
+}
+
+const show = (value: number | null | undefined, digits: number, unit: string) =>
+  value == null ? "not known" : `${value.toFixed(digits)}${unit}`;
+
+export default function WeatherMap({ weather, weighed }: WeatherMapProps) {
+  const [layers, setLayers] = useState(savedLayers);
+  // Leaflet owns the tick boxes after the first drawing.
+  const [first] = useState(layers);
+  const [base] = useState(() => localStorage.getItem(BASE_KEY) ?? "Satellite");
+  const [cloud, setCloud] = useState<"checking" | "ready" | "missing">("checking");
+  const [flow, setFlow] = useState<"loading" | "active" | "error">("loading");
+  const [stormNote, setStormNote] = useState<string | null>(null);
+  const cloudLayer = useRef<LeafletTileLayer | null>(null);
+  const cloudTiles = useRef(0);
 
   useEffect(() => {
-    if (!liveSamplingEnabled) {
-      setLiveTemperatureWeather(null);
-      return;
-    }
-    if (
-      (weather.weather_aggregation ?? weather.temperature_aggregation)?.samples
-        .length
-    ) {
-      setLiveTemperatureWeather(weather);
-    }
-  }, [liveSamplingEnabled, weather]);
+    localStorage.setItem(LAYERS_KEY, JSON.stringify([...layers]));
+  }, [layers]);
 
   useEffect(() => {
-    if (!liveSamplingEnabled) {
-      return;
-    }
-    let cancelled = false;
-
-    const loadTemperatureNetwork = async () => {
-      try {
-        const payload = await getLiveCurrentWeather();
-        if (
-          !cancelled &&
-          (payload.weather_aggregation ?? payload.temperature_aggregation)
-            ?.samples.length
-        ) {
-          setLiveTemperatureWeather(payload);
-        }
-      } catch {
-        // The operational map remains usable with its current/replay weather.
-      }
-    };
-
-    void loadTemperatureNetwork();
-    const refreshInterval = window.setInterval(
-      () => void loadTemperatureNetwork(),
-      TEMPERATURE_REFRESH_INTERVAL_MS,
-    );
-    return () => {
-      cancelled = true;
-      window.clearInterval(refreshInterval);
-    };
-  }, [liveSamplingEnabled]);
-
-  useEffect(() => {
-    const refreshInterval = window.setInterval(() => {
-      setCloudImageryStatus("checking");
-      cloudTilesLoadedRef.current = 0;
-      cloudLayerRef.current?.redraw();
-    }, CLOUD_REFRESH_INTERVAL_MS);
-
-    return () => window.clearInterval(refreshInterval);
+    const timer = window.setInterval(() => cloudLayer.current?.redraw(), CLOUD_REFRESH_INTERVAL_MS);
+    return () => window.clearInterval(timer);
   }, []);
 
-  useEffect(() => {
-    if (!hurricaneEnabled) {
-      return;
-    }
-
-    let cancelled = false;
-
-    const loadStormTracking = async () => {
-      try {
-        const payload = await getStormTracking({ forceRefresh: true });
-        if (!cancelled) {
-          setStormTracking(payload);
-        }
-      } catch {
-        if (!cancelled) {
-          setStormTracking(null);
-        }
-      }
-    };
-
-    void loadStormTracking();
-    const refreshInterval = window.setInterval(() => {
-      void loadStormTracking();
-    }, 15 * 60 * 1000);
-
-    return () => {
-      cancelled = true;
-      window.clearInterval(refreshInterval);
-    };
-  }, [hurricaneEnabled]);
-
-  const activeStorms = stormTracking?.active_storms ?? [];
+  const windFrom = weather?.wind_direction_deg;
+  const notes = [
+    layers.has(CLOUDS) && cloud === "missing" ? "Cloud pictures are not available" : null,
+    layers.has(WIND_FLOW)
+      ? { active: null, loading: "Loading wind flow", error: "Wind flow is not available" }[flow]
+      : null,
+    stormNote,
+  ].filter(Boolean);
 
   return (
-    <div className={`flex h-full w-full min-w-0 flex-col rounded-2xl border border-cyan-500/15 bg-slate-900/80 p-2 shadow-[0_0_40px_rgba(8,145,178,0.08)] ${className}`}>
-      <div className="mb-1.5 flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
-        <div className="min-w-[11rem] flex-1">
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-cyan-300">
-            Weather Map
-          </p>
-          <h2 className="mt-0.5 text-[0.95rem] font-semibold leading-tight text-white">
-            Trinidad and Tobago Operations Map
-          </h2>
-        </div>
-        <div className="flex shrink-0 flex-wrap justify-end gap-1">
-          {temperatureAggregation ? (
-            <span className="rounded-full border border-amber-400/30 bg-amber-500/10 px-2 py-1 text-[11px] font-semibold text-amber-100">
-              T&amp;T avg {temperatureAggregation.weighted_average_c.toFixed(1)}°C
-            </span>
-          ) : Number.isFinite(weather.temperature_c) ? (
-            <span className="rounded-full border border-amber-400/30 bg-amber-500/10 px-2 py-1 text-[11px] font-semibold text-amber-100">
-              Recorded avg {weather.temperature_c.toFixed(1)}°C
-            </span>
-          ) : null}
-          <span className={`rounded-full border px-2 py-1 text-[11px] font-semibold ${
-            cloudImageryStatus === "degraded"
-              ? "border-amber-400/35 bg-amber-500/10 text-amber-100"
-              : "border-cyan-400/25 bg-cyan-500/10 text-cyan-100"
-          }`}>
-            {!liveSamplingEnabled
-              ? "Current imagery opt-in"
-              : cloudImageryStatus === "degraded"
-              ? "Cloud degraded"
-              : cloudImageryStatus === "checking"
-                ? "Checking cloud"
-                : "Cloud live"}
-          </span>
-        </div>
-      </div>
+    <div className="map">
+      <MapContainer
+        center={DEFAULT_CENTER}
+        zoom={DEFAULT_ZOOM}
+        minZoom={ATLANTIC_OVERVIEW_MIN_ZOOM}
+        maxZoom={11}
+        fadeAnimation={false}
+        className="wgdss-weather-map"
+      >
+        <MapResizeSync />
+        <LayerMemory onChange={setLayers} />
+        {layers.has(WIND_FLOW) ? <WindFlowLayer onStatusChange={setFlow} /> : null}
+        <Pane name="weather-sampling-points" style={{ zIndex: 565 }} />
 
-      <div className="relative min-h-0 flex-1 overflow-hidden rounded-xl border border-slate-800 bg-slate-950">
-        <div className="pointer-events-none absolute inset-0 z-[400] border border-cyan-400/5 bg-[radial-gradient(circle_at_top,rgba(34,211,238,0.12),transparent_45%)]" />
-        <MapContainer
-          key={liveSamplingEnabled ? "active-present-map" : "previous-day-map"}
-          center={DEFAULT_CENTER}
-          zoom={DEFAULT_ZOOM}
-          minZoom={ATLANTIC_OVERVIEW_MIN_ZOOM}
-          maxZoom={11}
-          scrollWheelZoom={false}
-          fadeAnimation={false}
-          className="wgdss-weather-map h-full w-full"
-        >
-          <MapResizeSync />
-          <MapViewSync />
-          <MapTileStabilizer />
-          <MapOverlaySync
-            onHurricaneChange={setHurricaneEnabled}
-            onWindFlowChange={setWindFlowEnabled}
-          />
-          {windFlowEnabled ? (
-            <WindFlowLayer onStatusChange={setWindFlowStatus} />
-          ) : null}
+        <LayersControl position="topright" collapsed={false}>
+          <LayersControl.BaseLayer checked={base === "Satellite"} name="Satellite">
+            <TileLayer
+              attribution="NASA GIBS"
+              url={tiles("satellite")}
+              maxNativeZoom={8}
+              maxZoom={11}
+              {...BASE_TILE_LAYER_OPTIONS}
+            />
+          </LayersControl.BaseLayer>
+          <LayersControl.BaseLayer checked={base !== "Satellite"} name="Street map">
+            <TileLayer
+              attribution="© OpenStreetMap contributors"
+              url={tiles("street")}
+              {...BASE_TILE_LAYER_OPTIONS}
+            />
+          </LayersControl.BaseLayer>
 
-          <Pane name="weather-sampling-points" style={{ zIndex: 565 }} />
-
-          <LayersControl position="topright">
-            <LayersControl.BaseLayer name="OpenStreetMap">
-              <TileLayer
-                attribution="OpenStreetMap"
-                url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
-                {...BASE_TILE_LAYER_OPTIONS}
-              />
-            </LayersControl.BaseLayer>
-
-            <LayersControl.BaseLayer checked name="NASA Blue Marble">
-              <TileLayer
-                attribution="NASA GIBS"
-                url={satelliteBaseUrl}
-                maxNativeZoom={8}
-                maxZoom={11}
-                {...BASE_TILE_LAYER_OPTIONS}
-              />
-            </LayersControl.BaseLayer>
-
-            <LayersControl.Overlay
-              checked={liveSamplingEnabled}
-              name={`${CLOUD_SYSTEMS_LAYER_NAME} (Current GOES-East IR)`}
-            >
-              <LayerGroup>
-                {cloudSystemsTileUrl ? (
-                  <TileLayer
-                    ref={cloudLayerRef}
-                    attribution="Clouds: NASA/NOAA"
-                    opacity={0.78}
-                    maxNativeZoom={6}
-                    maxZoom={11}
-                    zIndex={500}
-                    pane="overlayPane"
-                    url={cloudSystemsTileUrl}
-                    eventHandlers={{
-                      loading: () => {
-                        cloudTilesLoadedRef.current = 0;
-                        setCloudImageryStatus("checking");
-                      },
-                      tileload: () => {
-                        cloudTilesLoadedRef.current += 1;
-                        setCloudImageryStatus("ready");
-                      },
-                      load: () => {
-                        setCloudImageryStatus(
-                          cloudTilesLoadedRef.current > 0 ? "ready" : "degraded",
-                        );
-                      },
-                    }}
-                    {...CLOUD_TILE_LAYER_OPTIONS}
-                  />
-                ) : null}
-              </LayerGroup>
-            </LayersControl.Overlay>
-
-            <LayersControl.Overlay
-              checked={liveSamplingEnabled}
-              name="Rainfall Coverage (Current NASA GPM)"
-            >
-              <LayerGroup>
-                {rainfallTileUrl ? (
-                  <TileLayer
-                    attribution="Rain: NASA GPM"
-                    opacity={0.72}
-                    maxNativeZoom={6}
-                    maxZoom={11}
-                    zIndex={490}
-                    pane="overlayPane"
-                    url={rainfallTileUrl}
-                    {...WEATHER_TILE_LAYER_OPTIONS}
-                  />
-                ) : null}
-              </LayerGroup>
-            </LayersControl.Overlay>
-
-            <LayersControl.Overlay
-              checked={liveSamplingEnabled}
-              name="Wind Direction (Live)"
-            >
-              <LayerGroup>
-                {windDirection != null ? (
-                  <WindDirectionMarker
-                    windDirection={windDirection}
-                    windSpeedKmh={weather.wind_speed_kmh}
-                    providerName={weather.provider_name}
-                  />
-                ) : null}
-              </LayerGroup>
-            </LayersControl.Overlay>
-
-            <LayersControl.Overlay name="Wind Flow (Live)">
-              <LayerGroup />
-            </LayersControl.Overlay>
-
-            {liveSamplingEnabled && temperatureSamples.length ? (
-              <LayersControl.Overlay checked name="Weather Sampling Network (Live)">
-                <LayerGroup>
-                  <WeatherSamplingNetwork samples={temperatureSamples} />
-                </LayerGroup>
-              </LayersControl.Overlay>
-            ) : null}
-
-            <LayersControl.Overlay name="Generation Stations">
-              <LayerGroup>
-                {generationStations.map((station) => (
-                  <Marker
-                    key={station.id}
-                    position={[station.lat, station.lon]}
-                    icon={generationIcon}
-                  >
-                    <Tooltip direction="top" offset={[0, -14]}>
-                      Generation: {station.name}
-                    </Tooltip>
-                    <Popup>
-                      <div className="text-sm">
-                        <p className="font-semibold">{station.name}</p>
-                        <p>{station.region}</p>
-                      </div>
-                    </Popup>
-                  </Marker>
-                ))}
-              </LayerGroup>
-            </LayersControl.Overlay>
-
-            <LayersControl.Overlay name="Substations">
-              <LayerGroup>
-                {substations.map((station) => (
-                  <Marker
-                    key={station.id}
-                    position={[station.lat, station.lon]}
-                    icon={substationIcon}
-                  >
-                    <Tooltip direction="top" offset={[0, -14]}>
-                      Substation: {station.name}
-                    </Tooltip>
-                    <Popup>
-                      <div className="text-sm">
-                        <p className="font-semibold">{station.name}</p>
-                        <p>{station.region}</p>
-                      </div>
-                    </Popup>
-                  </Marker>
-                ))}
-              </LayerGroup>
-            </LayersControl.Overlay>
-
-            <LayersControl.Overlay name="Transmission Lines">
-              <LayerGroup>
-                {transmissionLines.map((line) => (
-                  <Polyline
-                    key={line.id}
-                    positions={line.coordinates}
-                    pathOptions={{
-                      color: "#60a5fa",
-                      weight: 4,
-                      opacity: 0.85,
-                      dashArray: "8 8",
-                    }}
-                  >
-                    <Tooltip sticky>{line.name}</Tooltip>
-                  </Polyline>
-                ))}
-              </LayerGroup>
-            </LayersControl.Overlay>
-
-            <LayersControl.Overlay name="Load Centers">
-              <LayerGroup>
-                {loadCenters.map((center) => (
-                  <Marker key={center.id} position={[center.lat, center.lon]} icon={loadIcon}>
-                    <Tooltip direction="top" offset={[0, -14]}>
-                      Load center: {center.name}
-                    </Tooltip>
-                    <Popup>
-                      <div className="text-sm">
-                        <p className="font-semibold">{center.name}</p>
-                        <p>{center.region}</p>
-                      </div>
-                    </Popup>
-                  </Marker>
-                ))}
-              </LayerGroup>
-            </LayersControl.Overlay>
-
-            <LayersControl.Overlay name="Operations Center">
-              <CircleMarker
-                center={DEFAULT_CENTER}
-                radius={11}
-                pathOptions={{
-                  color: "#06b6d4",
-                  fillColor: "#06b6d4",
-                  fillOpacity: 0.4,
-                }}
-              >
-                <Popup>
-                  <div className="text-sm">
-                    <p className="font-semibold">T&amp;TEC Operations</p>
-                    <p>Trinidad centered default view</p>
-                  </div>
-                </Popup>
-              </CircleMarker>
-            </LayersControl.Overlay>
-
-            <LayersControl.Overlay checked={hurricaneEnabled} name="Hurricane / Tropical Storm Tracking">
-              <LayerGroup>
-                {activeStorms.map((storm) => {
-                  const position = getStormPosition(storm);
-                  if (!position) {
-                    return null;
-                  }
-
-                  const palette = getStormPalette(storm.classification);
-                  const radius = getStormRadius(storm.intensity_knots);
-                  const title = storm.name ?? storm.classification_label ?? "Active Storm";
-
-                  return (
-                    <CircleMarker
-                      key={storm.id}
-                      center={position}
-                      radius={radius}
-                      pathOptions={{
-                        color: palette.stroke,
-                        fillColor: palette.fill,
-                        fillOpacity: 0.45,
-                        weight: 2,
-                      }}
-                    >
-                      <Tooltip sticky>{title}</Tooltip>
-                      <Popup>
-                        <div className="space-y-2 text-sm">
-                          <div>
-                            <p className="font-semibold">{title}</p>
-                            <p className="text-slate-400">
-                              {storm.classification_label ?? storm.classification ?? "Storm"}
-                              {storm.basin ? ` · ${storm.basin}` : ""}
-                            </p>
-                          </div>
-                          <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-slate-700">
-                            <dt className="font-medium">Intensity</dt>
-                            <dd>{storm.intensity_knots != null ? `${storm.intensity_knots.toFixed(0)} kt` : "--"}</dd>
-                            <dt className="font-medium">Pressure</dt>
-                            <dd>{storm.pressure_mb != null ? `${storm.pressure_mb.toFixed(0)} mb` : "--"}</dd>
-                            <dt className="font-medium">Movement</dt>
-                            <dd>
-                              {storm.movement_direction_deg != null
-                                ? `${storm.movement_direction_deg.toFixed(0)}°`
-                                : "--"}
-                              {storm.movement_speed_mph != null ? ` at ${storm.movement_speed_mph.toFixed(0)} mph` : ""}
-                            </dd>
-                            <dt className="font-medium">Position</dt>
-                            <dd>
-                              {storm.latitude ?? "--"} {storm.longitude ?? ""}
-                            </dd>
-                          </dl>
-                          <div className="flex flex-wrap gap-2">
-                            {storm.public_advisory?.url ? (
-                              <a
-                                className="rounded-full border border-cyan-600/30 bg-cyan-500/10 px-2.5 py-1 text-[11px] font-semibold text-cyan-900 hover:bg-cyan-500/20"
-                                href={storm.public_advisory.url}
-                                target="_blank"
-                                rel="noreferrer"
-                              >
-                                Public Advisory
-                              </a>
-                            ) : null}
-                            {storm.forecast_graphics?.url ? (
-                              <a
-                                className="rounded-full border border-slate-300 bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-900 hover:bg-slate-200"
-                                href={storm.forecast_graphics.url}
-                                target="_blank"
-                                rel="noreferrer"
-                              >
-                                Forecast Graphics
-                              </a>
-                            ) : null}
-                          </div>
-                        </div>
-                      </Popup>
-                    </CircleMarker>
-                  );
-                })}
-              </LayerGroup>
-            </LayersControl.Overlay>
-          </LayersControl>
-
-          <Pane
-            name="country-boundary"
-            style={{ zIndex: 550, pointerEvents: "none" }}
-          >
-            {trinidadAndTobagoBoundary.map((ring, index) => (
-              <LayerGroup key={`country-boundary-${index}`}>
+          <LayersControl.Overlay checked={first.has(CLOUDS)} name={CLOUDS}>
+            <TileLayer
+              ref={cloudLayer}
+              attribution="Cloud: NASA/NOAA GOES-East"
+              opacity={0.78}
+              maxNativeZoom={6}
+              maxZoom={11}
+              zIndex={500}
+              pane="overlayPane"
+              url={tiles("cloud")}
+              eventHandlers={{
+                loading: () => {
+                  cloudTiles.current = 0;
+                  setCloud("checking");
+                },
+                tileload: () => {
+                  cloudTiles.current += 1;
+                  setCloud("ready");
+                },
+                load: () => setCloud(cloudTiles.current > 0 ? "ready" : "missing"),
+              }}
+              {...CLOUD_TILE_LAYER_OPTIONS}
+            />
+          </LayersControl.Overlay>
+          <LayersControl.Overlay checked={first.has(RAIN)} name={RAIN}>
+            <TileLayer
+              attribution="Rain: NASA GPM"
+              opacity={0.72}
+              maxNativeZoom={6}
+              maxZoom={11}
+              zIndex={490}
+              pane="overlayPane"
+              url={tiles("rain")}
+              {...WEATHER_TILE_LAYER_OPTIONS}
+            />
+          </LayersControl.Overlay>
+          <LayersControl.Overlay checked={first.has(WIND)} name={WIND}>
+            <LayerGroup>
+              {weather && windFrom != null && Number.isFinite(windFrom) ? (
+                <WindDirectionMarker
+                  windDirection={windFrom}
+                  windSpeedKmh={weather.wind_speed_kmh}
+                  providerName={weather.provider_name}
+                />
+              ) : null}
+            </LayerGroup>
+          </LayersControl.Overlay>
+          <LayersControl.Overlay checked={first.has(WIND_FLOW)} name={WIND_FLOW}>
+            <LayerGroup />
+          </LayersControl.Overlay>
+          <LayersControl.Overlay checked={first.has(POINTS)} name={POINTS}>
+            <LayerGroup>
+              <WeatherSamplingNetwork samples={weighed?.samples ?? []} />
+            </LayerGroup>
+          </LayersControl.Overlay>
+          <LayersControl.Overlay checked={first.has(STORMS)} name={STORMS}>
+            <LayerGroup>
+              {layers.has(STORMS) ? <Storms onNote={setStormNote} /> : null}
+            </LayerGroup>
+          </LayersControl.Overlay>
+          <LayersControl.Overlay checked={first.has("Generation stations")} name="Generation stations">
+            <Places kind="Generation station" places={generationStations} icon={generationIcon} />
+          </LayersControl.Overlay>
+          <LayersControl.Overlay checked={first.has("Substations")} name="Substations">
+            <Places kind="Substation" places={substations} icon={substationIcon} />
+          </LayersControl.Overlay>
+          <LayersControl.Overlay checked={first.has("Load centres")} name="Load centres">
+            <Places kind="Load centre" places={loadCenters} icon={loadIcon} />
+          </LayersControl.Overlay>
+          <LayersControl.Overlay checked={first.has("Transmission lines")} name="Transmission lines">
+            <LayerGroup>
+              {transmissionLines.map((line) => (
                 <Polyline
+                  key={line.id}
+                  positions={line.coordinates}
+                  pathOptions={{ color: "#60a5fa", weight: 4, opacity: 0.85, dashArray: "8 8" }}
+                >
+                  <Tooltip sticky>{line.name}</Tooltip>
+                </Polyline>
+              ))}
+            </LayerGroup>
+          </LayersControl.Overlay>
+        </LayersControl>
+
+        <Pane name="country-boundary" style={{ zIndex: 550, pointerEvents: "none" }}>
+          {trinidadAndTobagoBoundary.map((ring, index) => (
+            <LayerGroup key={`country-boundary-${index}`}>
+              {[
+                { color: "#020617", weight: 6, opacity: 0.88 },
+                { color: "#67e8f9", weight: 2.5, opacity: 1 },
+              ].map((line) => (
+                <Polyline
+                  key={line.color}
                   positions={ring}
                   interactive={false}
-                  pathOptions={{
-                    color: "#020617",
-                    weight: 6,
-                    opacity: 0.88,
-                    lineCap: "round",
-                    lineJoin: "round",
-                  }}
+                  pathOptions={{ ...line, lineCap: "round", lineJoin: "round" }}
                 />
-                <Polyline
-                  positions={ring}
-                  interactive={false}
-                  pathOptions={{
-                    color: "#67e8f9",
-                    weight: 2.5,
-                    opacity: 1,
-                    lineCap: "round",
-                    lineJoin: "round",
-                  }}
-                />
-              </LayerGroup>
-            ))}
-          </Pane>
-        </MapContainer>
-        {windFlowEnabled ? (
-          <div className="pointer-events-none absolute bottom-2 right-2 z-[1000] rounded-md border border-cyan-400/30 bg-slate-950/85 px-2.5 py-1.5 text-[11px] font-semibold text-cyan-100 shadow-lg backdrop-blur">
-            {windFlowStatus === "active"
-              ? "Live wind flow · Open-Meteo"
-              : windFlowStatus === "loading"
-                ? "Loading wind flow..."
-                : "Wind flow temporarily unavailable"}
-          </div>
-        ) : null}
-        <details className="absolute bottom-8 left-2 z-[1001] max-w-[14rem] rounded-lg border border-slate-700/80 bg-slate-950/90 text-[11px] text-slate-200 shadow-lg backdrop-blur">
-          <summary className="cursor-pointer list-none px-2.5 py-1.5 font-semibold text-cyan-100">
-            Map key
-          </summary>
-          <div className="grid gap-1 border-t border-slate-800 px-2.5 py-2 leading-snug">
-            <p><span className="font-semibold text-cyan-200">Cloud systems</span> Latest provider satellite imagery for situational awareness; observation age can vary.</p>
-            <p><span className="font-semibold text-sky-200">Rainfall</span> Latest provider GPM precipitation-rate imagery; observation age can vary.</p>
-            <p><span className="font-semibold text-amber-200">Weather points</span> Live T&amp;T demand-exposure samples; point size reflects weight.</p>
-            <p><span className="font-semibold text-emerald-200">G</span> Generation station <span className="font-semibold text-amber-200">S</span> Substation <span className="font-semibold text-cyan-200">L</span> Load center.</p>
-            <p className="text-slate-400">Select layers from the control at top right. Visual layers support, but do not replace, dispatch telemetry.</p>
-          </div>
-        </details>
-      </div>
+              ))}
+            </LayerGroup>
+          ))}
+        </Pane>
+      </MapContainer>
+      {notes.length ? <p className="map-note">{notes.join(". ")}</p> : null}
+      <details className="map-key" open>
+        <summary>Map key</summary>
+        <ul>
+          <li>
+            <span className="key-dots">
+              <i style={{ width: 8, height: 8 }} />
+              <i style={{ width: 16, height: 16 }} />
+            </span>
+            Weather point. Bigger means more weight in the forecast
+          </li>
+          <li>
+            <span className="key-temps">
+              {TEMPERATURES.map(([, colour, text]) => (
+                <span key={text}>
+                  <i style={{ background: colour }} />
+                  {text}
+                </span>
+              ))}
+            </span>
+          </li>
+          <li>
+            <b className="pin green">G</b> Generation station
+          </li>
+          <li>
+            <b className="pin amber">S</b> Substation
+          </li>
+          <li>
+            <b className="pin cyan">L</b> Load centre
+          </li>
+        </ul>
+        <small>Cloud and rain pictures are the latest published, often some hours old for rain.</small>
+      </details>
     </div>
   );
+}
+
+/** Shown, and asked for, only while its layer is on. */
+function Storms({ onNote }: { onNote: (note: string | null) => void }) {
+  const { data, error } = useFetch(getStorms, STORM_REFRESH_MS);
+  const down = error !== null || data?.status === "unavailable";
+  const none = data?.active_storms.length === 0;
+  useEffect(() => {
+    onNote(down ? "Storm tracking is not available" : none ? "No active Atlantic storms" : null);
+    return () => onNote(null);
+  }, [down, none, onNote]);
+  return (
+    <>
+      {(data?.active_storms ?? []).map((storm) => {
+        const position = getStormPosition(storm);
+        if (!position) return null;
+        const palette = getStormPalette(storm.classification);
+        const title = storm.name ?? storm.classification_label ?? "Active storm";
+        return (
+          <CircleMarker
+            key={storm.id}
+            center={position}
+            radius={getStormRadius(storm.intensity_knots)}
+            pathOptions={{
+              color: palette.stroke,
+              fillColor: palette.fill,
+              fillOpacity: 0.45,
+              weight: 2,
+            }}
+          >
+            <Tooltip sticky>{title}</Tooltip>
+            <Popup>
+              <b>{title}</b>
+              <br />
+              {storm.classification_label ?? storm.classification ?? "Storm"}
+              <br />
+              Wind {show(storm.intensity_knots, 0, " knots")}, pressure{" "}
+              {show(storm.pressure_mb, 0, " mb")}
+              <br />
+              Moving {show(storm.movement_direction_deg, 0, "°")} at{" "}
+              {show(storm.movement_speed_mph, 0, " mph")}
+              {storm.public_advisory?.url ? (
+                <>
+                  <br />
+                  <a href={storm.public_advisory.url} target="_blank" rel="noreferrer">
+                    Public advisory
+                  </a>
+                </>
+              ) : null}
+            </Popup>
+          </CircleMarker>
+        );
+      })}
+    </>
+  );
+}
+
+function LayerMemory({ onChange }: { onChange: (update: (old: Set<string>) => Set<string>) => void }) {
+  useMapEvents({
+    overlayadd: (event) => onChange((old) => new Set(old).add(event.name)),
+    overlayremove: (event) =>
+      onChange((old) => new Set([...old].filter((name) => name !== event.name))),
+    baselayerchange: (event) => localStorage.setItem(BASE_KEY, event.name),
+  });
+  return null;
 }
 
 function getStormPalette(classification?: string | null) {
@@ -981,35 +724,6 @@ function parseStormCoordinate(value?: string | null): number | null {
   return direction === "S" || direction === "W" ? -magnitude : magnitude;
 }
 
-function MapOverlaySync({
-  onHurricaneChange,
-  onWindFlowChange,
-}: {
-  onHurricaneChange: (enabled: boolean) => void;
-  onWindFlowChange: (enabled: boolean) => void;
-}) {
-  useMapEvents({
-    overlayadd(event) {
-      if (event.name === "Hurricane / Tropical Storm Tracking") {
-        onHurricaneChange(true);
-      }
-      if (event.name === "Wind Flow (Live)") {
-        onWindFlowChange(true);
-      }
-    },
-    overlayremove(event) {
-      if (event.name === "Hurricane / Tropical Storm Tracking") {
-        onHurricaneChange(false);
-      }
-      if (event.name === "Wind Flow (Live)") {
-        onWindFlowChange(false);
-      }
-    },
-  });
-
-  return null;
-}
-
 function MapResizeSync() {
   const map = useMap();
 
@@ -1036,31 +750,6 @@ function MapResizeSync() {
       observer?.disconnect();
     };
   }, [map]);
-
-  return null;
-}
-
-function MapViewSync() {
-  const map = useMap();
-
-  useEffect(() => {
-    map.setView(DEFAULT_CENTER, DEFAULT_ZOOM, { animate: false });
-  }, [map]);
-
-  return null;
-}
-
-function MapTileStabilizer() {
-  const map = useMap();
-
-  useMapEvents({
-    moveend() {
-      window.setTimeout(() => map.invalidateSize(), 75);
-    },
-    zoomend() {
-      window.setTimeout(() => map.invalidateSize(), 75);
-    },
-  });
 
   return null;
 }

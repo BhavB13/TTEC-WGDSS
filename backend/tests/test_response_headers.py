@@ -142,7 +142,7 @@ def test_asgi_error_response_carries_headers_end_to_end(monkeypatch):
     def _explode() -> None:
         raise RuntimeError("probe failure")
 
-    monkeypatch.setattr("app.api.health._probe_database", _explode)
+    monkeypatch.setattr("app.api.health._database", _explode)
 
     status, headers, body = _drive_asgi("/api/v1/health")
 

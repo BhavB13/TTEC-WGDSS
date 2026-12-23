@@ -52,6 +52,7 @@ class ForecastRunner:
         self._next_weather = datetime.min
         self._next_training = datetime.min
         self._trained_on_simulated: bool | None = None
+        self._history_added = False
 
     def update_weather(self) -> None:
         now = self.clock()
@@ -73,7 +74,12 @@ class ForecastRunner:
         except (ForecastUnavailable, NoModel) as exc:
             self.health.forecast_problem = str(exc)
 
+    def train_soon(self) -> None:
+        self._history_added = True
+
     def training_due(self) -> bool:
+        if self._history_added:
+            return True
         now = self.clock()
         # Waiting makes sense after a failure, not after the data changed kind.
         same_kind = self._trained_on_simulated in (None, self.service.simulated)
@@ -91,6 +97,7 @@ class ForecastRunner:
 
     def train_now(self) -> None:
         self.health.training_now = True
+        self._history_added = False
         self._trained_on_simulated = self.service.simulated
         try:
             result = self.train(
@@ -127,6 +134,13 @@ class ForecastRunner:
     async def run(self) -> None:
         # Separate loops: forecasts continue while a model is being trained.
         await asyncio.gather(self._repeat(self._forecast_step), self._repeat(self._training_step))
+
+
+def history_added() -> None:
+    """Train soon: more history may be what a first or better model needs."""
+
+    if _runner is not None:
+        _runner.train_soon()
 
 
 registry = ModelRegistry()

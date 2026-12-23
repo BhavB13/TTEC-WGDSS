@@ -48,7 +48,6 @@ Set these in `backend/.env`. Never commit real credentials.
 | Setting | Meaning |
 |---|---|
 | `SCADA_API_ENABLED` | Turns collection on |
-| `GRID_PROVIDER=scada_api` | Makes the dashboard use it |
 | `SCADA_API_URL` | Full address; must be https unless it is this computer |
 | `SCADA_API_AUTH_MODE` | `none`, `bearer`, `api_key` or `basic` |
 | `SCADA_API_TOKEN`, `SCADA_API_KEY_HEADER` | For `bearer` and `api_key` |
@@ -94,25 +93,33 @@ with the reason for every rejection.
 
 ## Trying it without T&TEC
 
-From `backend`, in two terminals:
+From `backend`, start the simulator:
 
 ```
 python scripts/run_scada_simulator.py --port 8100
 ```
 
+Then put these in `backend/.env`, one per line, and start WGDSS:
+
 ```
-SCADA_API_ENABLED=true  SCADA_API_URL=http://127.0.0.1:8100/readings
-SCADA_API_AUTH_MODE=bearer  SCADA_API_TOKEN=simulator-only  GRID_PROVIDER=scada_api
+SCADA_API_ENABLED=true
+SCADA_API_URL=http://127.0.0.1:8100/readings
+SCADA_API_AUTH_MODE=bearer
+SCADA_API_TOKEN=simulator-only
+DATABASE_URL=sqlite:///./wgdss-simulator.db
+FORECAST_MODEL_DIR=var/forecast-simulator
 ```
 
 The simulator marks every answer, so WGDSS labels its readings as simulated and
-refuses to mix them with real ones in one database. Use a separate
-`DATABASE_URL` for simulator work.
+refuses to mix them with real ones in one database.
 
 `POST /faults` on the simulator creates outages, delays, spikes, frozen sensors
 and bad quality.
 
 ## Loading history
+
+SCADA trend exports (CSV, or a ZIP of them) can be loaded on the System tab. The
+command line also takes data stored by version 1, or a plain hourly file:
 
 ```
 python scripts/import_telemetry_history.py --from-scada-imports

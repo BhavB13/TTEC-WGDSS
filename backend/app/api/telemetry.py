@@ -4,18 +4,21 @@ import asyncio
 import json
 from datetime import datetime, timedelta
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel
 
+from app.forecasting.runner import history_added
 from app.telemetry.clock import hour_floor, to_local, to_utc_naive, utc_now, TRINIDAD_TZ
 from app.telemetry.collector import collector_health
 from app.telemetry.fields import DEMAND, FIELDS, tag_map
 from app.telemetry.state import telemetry_state
 from app.telemetry.store import TelemetryStore
+from app.telemetry.trend_export import NotAnExport, import_export
 
 router = APIRouter(prefix="/telemetry")
 
 MAX_READINGS_WINDOW = timedelta(days=2)
+MAX_UPLOAD_BYTES = 100_000_000
 
 
 class FieldStatus(BaseModel):
@@ -57,6 +60,14 @@ class Reading(BaseModel):
     value: float | None
     status: str
     flags: list[str]
+
+
+class ImportResult(BaseModel):
+    files: int
+    first_hour: datetime
+    last_hour: datetime
+    hours_added: dict[str, int]
+    notes: list[str]
 
 
 def _status() -> TelemetryStatus:
@@ -133,3 +144,28 @@ async def get_readings(
         )
         for row in rows
     ]
+
+
+@router.post("/import", response_model=ImportResult)
+async def import_history(request: Request) -> ImportResult:
+    """Add an original trend export. The body is the CSV or ZIP file itself."""
+
+    content = bytearray()
+    async for chunk in request.stream():
+        content += chunk
+        if len(content) > MAX_UPLOAD_BYTES:
+            raise HTTPException(413, "The file is larger than 100 MB. Add it in parts")
+    try:
+        done = await asyncio.to_thread(
+            import_export, "The file", bytes(content), TelemetryStore()
+        )
+    except NotAnExport as exc:
+        raise HTTPException(422, str(exc)) from exc
+    history_added()
+    return ImportResult(
+        files=done.files,
+        first_hour=to_local(done.first_hour),
+        last_hour=to_local(done.last_hour),
+        hours_added=done.hours_added,
+        notes=done.notes,
+    )

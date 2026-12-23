@@ -81,6 +81,9 @@ class Evaluation:
     highest_chance_percent: float
     # Extra capacity still needed to bring every hour below the watch level.
     short_by_mw: float
+    # Risky hours that begin too soon for any new start. The two figures above
+    # leave them out, because no plan can change them.
+    too_late: tuple[datetime, ...]
     problems: tuple[str, ...]
 
 
@@ -191,6 +194,13 @@ def accept(actions: list[Action], now: datetime, shared: list[Action] = ()) -> l
     return accepted
 
 
+def first_helped(now: datetime) -> datetime:
+    """Hours beginning before this are too soon for any new start to cover."""
+
+    leads = [block.lead_minutes for block in blocks() if block.available_units > 0]
+    return now + timedelta(minutes=min(leads, default=0))
+
+
 def evaluate(situation: Situation, actions: list[Action]) -> Evaluation:
     known = {block.id: block for block in blocks()}
     unknown = situation.available_mw is None
@@ -234,6 +244,9 @@ def evaluate(situation: Situation, actions: list[Action]) -> Evaluation:
     chances = situation.chances(capacity)
     watch = settings.CAPACITY_RISK_WATCH_PROBABILITY_THRESHOLD
     short = np.where(chances >= watch, situation.needed(watch) - capacity, 0.0)
+    in_time = np.array(
+        [p.target_hour >= first_helped(situation.now) for p in situation.forecast.points]
+    )
     return Evaluation(
         actions=tuple(planned),
         hours=tuple(
@@ -247,8 +260,15 @@ def evaluate(situation: Situation, actions: list[Action]) -> Evaluation:
             )
             for point, mw, chance in zip(situation.forecast.points, capacity, chances, strict=True)
         ),
-        highest_chance_percent=round(100 * float(chances.max()), 1),
-        short_by_mw=round(max(0.0, float(short.max())), 1),
+        highest_chance_percent=round(100 * float(chances[in_time].max(initial=0)), 1),
+        short_by_mw=round(float(short[in_time].max(initial=0)), 1),
+        too_late=tuple(
+            point.target_hour
+            for point, chance, helped in zip(
+                situation.forecast.points, chances, in_time, strict=True
+            )
+            if chance >= watch and not helped
+        ),
         problems=tuple(dict.fromkeys(problems)),
     )
 
@@ -256,13 +276,26 @@ def evaluate(situation: Situation, actions: list[Action]) -> Evaluation:
 def suggest(situation: Situation) -> list[Action]:
     """The fewest megawatts that bring every hour below the watch level.
 
+    Hours too soon for any start to cover are left out: they would only push the
+    suggestion up without being helped by it.
     When nothing can, the set that leaves the fewest risky hours. Starts are as
     late as the first risky hour allows.
     """
 
     watch = settings.CAPACITY_RISK_WATCH_PROBABILITY_THRESHOLD
-    before = evaluate(situation, [])
-    risky = [hour for hour in before.hours if hour.chance_short_percent >= 100 * watch]
+    helped_from = first_helped(situation.now)
+
+    def later(actions: list[Action]) -> tuple[Evaluation, list[float]]:
+        result = evaluate(situation, actions)
+        hours = [hour for hour in result.hours if hour.target_hour >= helped_from]
+        return result, [hour.chance_short_percent for hour in hours]
+
+    before, chances = later([])
+    risky = [
+        hour
+        for hour in before.hours
+        if hour.target_hour >= helped_from and hour.chance_short_percent >= 100 * watch
+    ]
     if not risky:
         return []
     needed_by = risky[0].target_hour
@@ -280,12 +313,12 @@ def suggest(situation: Situation) -> list[Action]:
         ]
 
     def score(counts) -> tuple:
-        result = evaluate(situation, starts(counts))
+        result, chances = later(starts(counts))
         if result.problems:
             return (2,)
-        still = sum(hour.chance_short_percent >= 100 * watch for hour in result.hours)
+        still = sum(chance >= 100 * watch for chance in chances)
         total = sum(item.total_mw for item in result.actions)
-        area = sum(hour.chance_short_percent for hour in result.hours)
+        area = sum(chances)
         return (0, total, sum(counts), area) if still == 0 else (1, still, area, total)
 
     nothing = (0,) * len(usable)
@@ -293,8 +326,7 @@ def suggest(situation: Situation) -> list[Action]:
         best = min(product(*(range(b.available_units + 1) for b in usable)), key=score)
     else:
         best = _step_by_step(usable, nothing, score)
-    improved = sum(hour.chance_short_percent for hour in evaluate(situation, starts(best)).hours)
-    worth_it = improved < sum(hour.chance_short_percent for hour in before.hours) - 0.1
+    worth_it = sum(later(starts(best))[1]) < sum(chances) - 0.1
     return starts(best) if worth_it else []
 
 

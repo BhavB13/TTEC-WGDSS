@@ -3,8 +3,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from app.telemetry.cleaning import RawPoint, clean_series, hourly_mean
-from app.services.scada_data_contract import TAG_DEFINITIONS
-from app.telemetry.fields import DEFAULT_RULES, DEFAULT_TAGS, DEMAND
+from app.telemetry.fields import DEFAULT_RULES, DEMAND
 
 T0 = datetime(2026, 6, 1, 12, 0)
 RULE = DEFAULT_RULES[DEMAND]
@@ -116,10 +115,6 @@ def test_hour_is_available_only_after_its_last_reading_arrived():
     late = T0 + timedelta(hours=3)
     points[30] = RawPoint(points[30].observed_at, late, 1001, "good", 30)
     assert mean(points).available_at == late
-
-
-def test_live_feed_and_file_imports_agree_on_tags():
-    assert DEFAULT_TAGS == {item.snapshot_field: item.source_tag for item in TAG_DEFINITIONS}
 
 
 def test_repeat_after_an_outage_is_not_called_frozen():

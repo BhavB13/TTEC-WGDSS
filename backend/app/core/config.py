@@ -19,18 +19,13 @@ class Settings(BaseSettings):
     DB_POOL_RECYCLE_SECONDS: int = 1800
 
     OPEN_METEO_BASE_URL: str = "https://api.open-meteo.com/v1/forecast"
-    OPEN_METEO_ARCHIVE_URL: str = "https://archive-api.open-meteo.com/v1/archive"
-    OPEN_METEO_SINGLE_RUNS_URL: str = (
-        "https://single-runs-api.open-meteo.com/v1/forecast"
-    )
     OPEN_METEO_PREVIOUS_RUNS_URL: str = (
         "https://previous-runs-api.open-meteo.com/v1/forecast"
     )
     # Set together with the customer-* addresses once T&TEC has a paid plan.
     OPEN_METEO_API_KEY: str = ""
-    REPLAY_WEATHER_MODELS: str = "ecmwf_ifs025,gfs_global,icon_global"
-    REPLAY_WEATHER_RUN_AVAILABILITY_LAG_HOURS: int = 6
-    REPLAY_WEATHER_CACHE_TTL_SECONDS: int = 21600
+    # Sent when fetching map pictures. OpenStreetMap asks each site for its own.
+    MAP_USER_AGENT: str = "operations-map/2.0"
     MET_NORWAY_BASE_URL: str = (
         "https://api.met.no/weatherapi/locationforecast/2.0/compact"
     )
@@ -59,41 +54,7 @@ class Settings(BaseSettings):
     TEMPERATURE_AGGREGATION_MIN_WEIGHT_COVERAGE_PERCENT: float = 70.0
     TEMPERATURE_AGGREGATION_POLICY_STATUS: str = "PROTOTYPE_UNCONFIRMED"
     DATABASE_AUTO_CREATE: bool = True
-    CALIBRATION_DATA_ZIP_PATH: str = ""
-    CALIBRATION_AUTO_IMPORT: bool = False
-    SNAPSHOT_PERSISTENCE_ENABLED: bool = True
-    DATA_STALE_AFTER_SECONDS: int = 5400
-    GRID_PROVIDER: str = "mock"
-    GRID_STALE_AFTER_SECONDS: int = 30
-    MODEL_FORECAST_STALE_AFTER_SECONDS: int = 7200
     FORECAST_EXTRA_HOLIDAY_DATES: str = ""
-    DEMO_REPLAY_ENABLED: bool = True
-    DEMO_REPLAY_AUTO_SEED: bool = True
-    DEMO_DATASET_YEAR: int = 2025
-    MODEL_TRAINING_START_DATE: str = "2025-10-01"
-    MODEL_TRAINING_END_DATE: str = "2026-05-31"
-    SIMULATED_LIVE_START_DATE: str = "2026-06-01"
-    SIMULATED_LIVE_END_DATE: str = "2026-06-30"
-    JUNE_REPLAY_ARCHIVE_START_DATE: str = "2026-06-01"
-    JUNE_REPLAY_ARCHIVE_END_DATE: str = "2026-06-30"
-    DEMO_REPLAY_MONTH: int = 6
-    SCADA_REPLAY_ARCHIVE_PATH: str = ""
-    SCADA_HISTORICAL_WEATHER_BACKFILL: bool = False
-
-    # Isolated, read-only static SCADA snapshot experiment. The source archive
-    # and generated sessions never enter the normal WGDSS database.
-    LIVE_SCADA_SNAPSHOT_PATH: str = ""
-    LIVE_SCADA_SESSION_ROOT: str = "var/live_scada_sessions"
-    LIVE_SCADA_UPLOAD_ROOT: str = "var/live_scada_uploads"
-    LIVE_SCADA_UPLOAD_MAX_BYTES: int = 52_428_800
-    LIVE_SCADA_MODEL_ARTIFACT_PATH: str = ""
-    FROZEN_DEMAND_MODEL_ARTIFACT_PATH: str = "var/models/wgdss-demand-v5.joblib"
-    # Optional release pin. When set, hash verification happens before joblib
-    # deserialization and a mismatch fails closed.
-    FROZEN_DEMAND_MODEL_ARTIFACT_SHA256: str = ""
-    SCADA_BATCH_INPUT_DIR: str = "var/scada_batch/inbox"
-    SCADA_BATCH_STATE_PATH: str = "var/scada_batch/state.json"
-    SCADA_BATCH_FILE_STABLE_SECONDS: int = 60
 
     # Live, read-only SCADA API export. Off until T&TEC supplies and approves the
     # address, credentials and response layout. Names below describe a neutral
@@ -133,19 +94,12 @@ class Settings(BaseSettings):
     TELEMETRY_RULES_JSON: str = ""
     FORECAST_MODEL_DIR: str = "var/forecast"
     FORECAST_RETRAIN_DAYS: int = Field(7, ge=1)
+    # An hour needs this share of its minutes covered before it counts.
+    SCADA_MIN_HOURLY_COVERAGE: float = 0.90
     # Readings further apart than this are never joined up.
     TELEMETRY_MAX_GAP_MINUTES: int = Field(10, ge=1)
     TELEMETRY_LIVE_MAX_AGE_SECONDS: int = Field(180, ge=1)
     TELEMETRY_DELAYED_MAX_AGE_SECONDS: int = Field(900, ge=1)
-
-    # Historical trend-export policy. These defaults preserve current prototype
-    # behavior and are not confirmed T&TEC/OSI production rules.
-    SCADA_STRICT_QUALITY_VALUES: str = "Good"
-    SCADA_CONDITIONAL_QUALITY_VALUES: str = "Other"
-    SCADA_MIN_HOURLY_COVERAGE: float = 0.90
-    SCADA_MAX_HOURLY_COVERAGE: float = 1.05
-    SCADA_EXPECTED_REPORTING_START: str = ""
-    SCADA_EXPECTED_REPORTING_END: str = ""
 
     # Operator-policy assumptions are configurable and remain explicitly
     # unconfirmed until T&TEC control engineering approves them.
@@ -154,12 +108,6 @@ class Settings(BaseSettings):
     CAPACITY_RISK_WATCH_PROBABILITY_THRESHOLD: float = 0.20
     CAPACITY_RISK_PREPARE_PROBABILITY_THRESHOLD: float = 0.50
     CAPACITY_RISK_ADD_GENERATION_PROBABILITY_THRESHOLD: float = 0.80
-    FAST_START_UNIT_CAPACITY_MW: float = 15.0
-    FAST_START_MAX_CAPACITY_MW: float = 30.0
-    FAST_START_LEAD_TIME_MINUTES: int = 20
-    HEAVY_START_MIN_CAPACITY_MW: float = 60.0
-    HEAVY_START_MAX_CAPACITY_MW: float = 120.0
-    HEAVY_START_LEAD_TIME_MINUTES: int = 60
 
     # Aggregate capacity-planning roster. WGDSS models these as advisory
     # capacity blocks; it does not identify, start, or stop physical units.
@@ -174,8 +122,6 @@ class Settings(BaseSettings):
     CAPACITY_PLAN_HEAVY_BLOCKS_MW: str = ""
     CAPACITY_PLAN_HEAVY_STARTUP_LEAD_MINUTES: int = 60
     CAPACITY_PLAN_HEAVY_VERIFICATION_STATUS: str = "UNCONFIGURED"
-    CAPACITY_PLAN_CONTEXT_TTL_SECONDS: int = 900
-    CAPACITY_PLAN_MAX_CONTEXTS: int = 128
 
     model_config = SettingsConfigDict(
         env_file=".env",

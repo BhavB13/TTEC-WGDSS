@@ -66,6 +66,11 @@ def fetch_latest(get: Callable = requests.get) -> list[dict]:
     )
 
 
+def with_key(params: dict[str, str]) -> dict[str, str]:
+    key = settings.OPEN_METEO_API_KEY
+    return {**params, "apikey": key} if key else params
+
+
 def _fetch(url: str, period: dict[str, str], suffix: str, lead: str, get: Callable) -> list[dict]:
     rows: list[dict] = []
     problems = 0
@@ -78,10 +83,8 @@ def _fetch(url: str, period: dict[str, str], suffix: str, lead: str, get: Callab
             "timezone": "GMT",
             **period,
         }
-        if settings.OPEN_METEO_API_KEY:
-            params["apikey"] = settings.OPEN_METEO_API_KEY
         try:
-            response = get(url, params=params, timeout=30)
+            response = get(url, params=with_key(params), timeout=30)
             response.raise_for_status()
             payload = response.json()
             if not isinstance(payload, list) or len(payload) != len(POINTS):

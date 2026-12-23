@@ -84,5 +84,4 @@ add new dates with `FORECAST_EXTRA_HOLIDAY_DATES`.
 | `GET /api/v1/forecast/accuracy?days=7` | Issued forecasts against actual demand |
 | `GET /api/v1/forecast/model` | Active model, test errors and point weights |
 
-The forecast runs when `SCADA_API_ENABLED=true`. The older model still feeds the
-previous dashboard and the June replay until those are replaced.
+The forecast runs when `SCADA_API_ENABLED=true`.

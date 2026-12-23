@@ -121,6 +121,9 @@ class Overview(BaseModel):
     # When the capacity behind the risk figures was read.
     risk_as_of: datetime | None
     risk_reason: str | None
+    # Risky hours, even with the shared plan, that begin too soon for a new start.
+    # The highest chances below leave them out.
+    too_late_hours: list[datetime]
     forecast: ForecastView
     plan: PlanView
     suggestion: SuggestionView
@@ -217,6 +220,7 @@ def build_overview(
         rules_confirmed=settings.OPERATING_POLICY_STATUS.upper() == "CONFIRMED",
         risk_as_of=to_local(seen.situation.online_observed_at) if seen.situation else None,
         risk_reason=seen.risk_reason,
+        too_late_hours=[to_local(hour) for hour in planned.too_late] if planned else [],
         forecast=_forecast_view(seen, before, planned),
         plan=PlanView(
             version=saved.id if saved else 0,

@@ -6,7 +6,7 @@ import {
   getCurrentWindField,
   WIND_FIELD_EXTENT,
   type WindFieldSample,
-} from "../services/windField";
+} from "../lib/windField";
 
 const FIELD_BOUNDS = latLngBounds(
   [WIND_FIELD_EXTENT.south, WIND_FIELD_EXTENT.west],
