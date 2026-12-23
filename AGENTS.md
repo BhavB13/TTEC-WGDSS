@@ -1,33 +1,30 @@
-# WGDSS Agent Notes
+# Working on WGDSS
 
-## First Reads
+Read [README.md](README.md) first, then the document for the part you are changing.
 
-Read these before making changes:
+## Rules
 
-1. `CURRENT_STATUS.md`
-2. `NEXT_TASKS.md`
-3. `RUNBOOK.md`
-4. `docs/OperationsGuide.md`
-5. `docs/SCADA_WEATHER_MATH_UPGRADE_PLAN.md` when touching the new SCADA or forecasting work
+- WGDSS is read-only and advisory. Never add anything that sends to SCADA.
+- Never invent T&TEC or AspenTech OSI addresses, tags or formats.
+- No secrets and no real T&TEC data in Git.
+- Raw readings are never changed. Cleaning writes a copy with its reasons.
+- Never show old, simulated or replayed figures as if they were live.
+- A forecasting change needs a like-for-like test on weeks the model has not seen.
+- Tables hold UTC without an offset. The API returns Trinidad time.
 
-## Working Rules
+## Layout
 
-- The repo may contain uncommitted user work. Do not revert or reorganize existing changes unless explicitly asked.
-- Prefer small, verifiable slices over broad backend and frontend changes in one pass.
-- Keep the current dashboard behavior stable unless the task explicitly includes frontend or snapshot-contract changes.
-- Treat the SCADA and demand-forecasting work as the active area of change. Preserve backward compatibility where practical.
+- `backend/app/telemetry/`: SCADA API, cleaning, hourly averages, imports
+- `backend/app/forecasting/`: weather inputs, models, training
+- `backend/app/operations/`: live picture, risk, plans, history
+- `backend/app/services/`: weather, map pictures, storms
+- `backend/app/access/`: accounts, sign-in and roles. Every route needs a sign-in
+  unless `api/router.py` lists it as public
+- `backend/app/server/`: the installed program: service, HTTPS, backups, upgrades
+- `installer/`: packing, the Windows installer and its test
+- `backend/app/simulator/`: the stand-in SCADA API
+- `backend/app/models/`: includes unused version 1 tables, kept so an upgrade
+  never deletes stored data
+- `frontend/src/tabs/`: one file per tab; `lib/` has the shared logic
 
-## Repo Layout
-
-- `backend/`: FastAPI app, Alembic migrations, scripts, and tests
-- `frontend/`: React/Vite dashboard
-- `docs/`: operational and architecture references
-
-## Validation
-
-- Backend: `backend\\venv\\Scripts\\python.exe -m pytest -q`
-- Alembic: `backend\\venv\\Scripts\\python.exe -m alembic check`
-- Frontend tests: `npm test` from `frontend`
-- Frontend build: `npm run build` from `frontend`
-
-Run the smallest relevant validation for the files you changed, and note anything you did not run in the handoff.
+Run the tests listed in the README. Say what you did not run.

@@ -8,10 +8,10 @@ pydantic-settings==2.14.2
 python-dotenv==1.2.2
 requests==2.34.2
 alembic==1.18.5
+cryptography==51.0.1
+pywin32==312; sys_platform == "win32"
 psycopg2-binary==2.9.12
 tzdata==2026.3
 numpy==2.5.1
 scikit-learn==1.9.0
-joblib==1.5.3
-openpyxl==3.1.5
-python-multipart==0.0.32
+scipy==1.18.1

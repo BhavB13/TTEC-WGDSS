@@ -13,7 +13,7 @@ import json
 
 from starlette.requests import Request
 
-from app.main import _apply_response_headers, app, unhandled_exception_handler
+from app.main import _apply_response_headers, _from_another_site, app, unhandled_exception_handler
 
 SECURITY_HEADERS = (
     "X-Content-Type-Options",
@@ -142,7 +142,7 @@ def test_asgi_error_response_carries_headers_end_to_end(monkeypatch):
     def _explode() -> None:
         raise RuntimeError("probe failure")
 
-    monkeypatch.setattr("app.api.health._probe_database", _explode)
+    monkeypatch.setattr("app.api.health._database", _explode)
 
     status, headers, body = _drive_asgi("/api/v1/health")
 
@@ -162,3 +162,20 @@ def test_asgi_successful_response_carries_headers_end_to_end():
     assert headers["x-request-id"]
     assert headers["x-content-type-options"] == "nosniff"
     assert "cache-control" not in headers
+
+
+def _write(headers: dict[str, str], method: str = "POST") -> bool:
+    raw = [(key.lower().encode(), value.encode()) for key, value in headers.items()]
+    scope = {"type": "http", "method": method, "path": "/", "headers": raw, "query_string": b""}
+    return _from_another_site(Request(scope))
+
+
+def test_other_sites_cannot_make_a_browser_change_anything():
+    host = {"Host": "wgdss:8443"}
+    assert not _write({**host, "Origin": "https://wgdss:8443"})
+    assert not _write({"Host": "localhost:5173", "Origin": "http://localhost:5173"})
+    assert not _write(host)  # a tool, not a browser
+    assert _write({**host, "Origin": "https://evil.example"})
+    assert _write({**host, "Origin": "null"})
+    assert _write({**host, "Sec-Fetch-Site": "cross-site"})
+    assert not _write({**host, "Sec-Fetch-Site": "cross-site"}, "GET")

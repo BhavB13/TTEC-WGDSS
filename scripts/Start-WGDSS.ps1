@@ -63,8 +63,15 @@ function Test-Endpoint {
 if (-not (Test-Path $backendPython)) {
     $pythonLauncher = Get-Command "py.exe" -ErrorAction SilentlyContinue
     if ($null -ne $pythonLauncher) {
+        # Python 3.12 is the tested version. A newer Python on the PC must not win by default.
+        $pythonSelector = "-3.12"
+        $installedPythons = (& $pythonLauncher.Source -0) -join "`n"
+        if ($installedPythons -notmatch '3\.12(?!\d)') {
+            Write-Warning "Python 3.12 was not found. Using the newest installed Python 3, which is not a tested version."
+            $pythonSelector = "-3"
+        }
         Invoke-CheckedCommand {
-            & $pythonLauncher.Source -3 -m venv (Join-Path $backendDirectory "venv")
+            & $pythonLauncher.Source $pythonSelector -m venv (Join-Path $backendDirectory "venv")
         } "Unable to create the backend Python virtual environment."
     }
     else {
@@ -84,7 +91,7 @@ if (-not (Test-Path $backendPython)) {
 else {
     $dependencyCheckSucceeded = $true
     try {
-        & $backendPython -c "import fastapi, sqlalchemy, uvicorn" 2>$null
+        & $backendPython -c "import fastapi, sqlalchemy, uvicorn, numpy, sklearn, scipy, cryptography" 2>$null
         $dependencyCheckSucceeded = $?
         $exitCodeVariable = Get-Variable -Name LASTEXITCODE -ErrorAction SilentlyContinue
         if ($null -ne $exitCodeVariable -and $exitCodeVariable.Value -ne 0) {
@@ -109,11 +116,16 @@ if ($null -eq $npmCommand) {
     throw "npm was not found. Install the current Node.js LTS release and run this launcher again."
 }
 
-if (-not (Test-Path (Join-Path $frontendDirectory "node_modules"))) {
+# npm leaves this file behind. A newer lock file means the packages changed.
+$installedPackages = Join-Path $frontendDirectory "node_modules\.package-lock.json"
+$wantedPackages = Join-Path $frontendDirectory "package-lock.json"
+$packagesCurrent = (Test-Path $installedPackages) -and
+    (Get-Item $installedPackages -Force).LastWriteTime -ge (Get-Item $wantedPackages).LastWriteTime
+if (-not $packagesCurrent) {
     Push-Location $frontendDirectory
     try {
         Invoke-CheckedCommand {
-            & $npmCommand.Source install
+            & $npmCommand.Source ci
         } "Frontend dependency installation failed."
     }
     finally {

@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 import requests
 
 from app.core.config import settings
+from app.forecasting.weather import with_key
 from app.providers.weather_provider import WeatherProvider
 
 logger = logging.getLogger(__name__)
@@ -432,7 +433,7 @@ class OpenMeteoProvider(WeatherProvider):
                 with self._request_lock:
                     response = self.session.get(
                         url,
-                        params=params,
+                        params=with_key(params),
                         timeout=self.timeout_seconds,
                     )
                 response.raise_for_status()
@@ -458,7 +459,8 @@ class OpenMeteoProvider(WeatherProvider):
                     "Open-Meteo request failed on attempt %s/%s: %s",
                     attempt,
                     self.retry_attempts,
-                    exc,
+                    # The message may contain the address, and so the key.
+                    type(exc).__name__,
                 )
                 if attempt < self.retry_attempts:
                     time.sleep(self.backoff_seconds)
@@ -469,7 +471,7 @@ class OpenMeteoProvider(WeatherProvider):
                 logger.warning("Serving stale Open-Meteo response after provider failure")
                 return copy.deepcopy(stale.payload)
 
-        raise RuntimeError("Open-Meteo request failed") from last_error
+        raise RuntimeError(f"Open-Meteo request failed ({type(last_error).__name__})")
 
     @classmethod
     def _reserve_request(cls) -> None:
