@@ -17,13 +17,16 @@ from app.api.live import hub as live_hub
 from app.api.router import api_router
 from app.core.config import settings
 from app.core.logging_config import configure_logging
+from app.core.version import VERSION
 from app.database.init_db import initialize_database
 from app.forecasting.runner import start_forecasting
+from app.server import pages
 from app.telemetry.collector import start_collector
 
-configure_logging()
+web_folder = pages.folder()
+if settings.DATABASE_AUTO_CREATE:  # the installed program has already done this
+    configure_logging()
 logger = logging.getLogger(__name__)
-VERSION = "2.0.0"
 
 
 @asynccontextmanager
@@ -47,6 +50,11 @@ app = FastAPI(
     version=VERSION,
     description="Weather-Based Generation Decision Support System",
     lifespan=lifespan,
+    # The documentation pages load scripts from the internet, so they are for
+    # development only.
+    docs_url=None if web_folder else "/docs",
+    redoc_url=None,
+    openapi_url=None if web_folder else "/openapi.json",
 )
 # The application is never constructed in debug mode. Starlette's debug path
 # returns a traceback to the client and bypasses the unhandled-exception
@@ -161,10 +169,14 @@ app.include_router(
 )
 
 
-@app.get("/", tags=["root"])
-async def root():
-    return {
-        "application": settings.APP_NAME,
-        "version": VERSION,
-        "status": "running",
-    }
+if web_folder:
+    pages.add_pages(app, web_folder)
+else:
+
+    @app.get("/", tags=["root"])
+    async def root():
+        return {
+            "application": settings.APP_NAME,
+            "version": VERSION,
+            "status": "running",
+        }

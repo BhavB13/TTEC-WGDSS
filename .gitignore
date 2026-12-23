@@ -70,3 +70,7 @@ backend/var/
 # Transient pytest temp dirs from delegated agent runs
 .codex-pytest-*/
 test-tmp-*/
+
+# Installer output
+installer/build/
+installer/output/

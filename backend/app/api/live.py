@@ -4,10 +4,11 @@ import asyncio
 from datetime import date, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Path
+from fastapi import APIRouter, HTTPException, Path, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
+from app.access.guard import COOKIE, Engineer, while_signed_in
 from app.forecasting.runner import registry
 from app.operations.history import day_record, stored_days
 from app.operations.overview import ActionView, Overview, build_overview, picture
@@ -51,7 +52,6 @@ class PlanTest(BaseModel):
 
 class PlanSave(PlanTest):
     replaces: int = Field(ge=0, description="The plan version this one is based on")
-    author: str = Field(default="Control room", min_length=1, max_length=80)
     note: str = Field(default="", max_length=300)
 
 
@@ -135,11 +135,13 @@ async def get_live() -> Overview:
 
 
 @router.get("/live/stream", response_class=StreamingResponse)
-async def stream_live() -> StreamingResponse:
-    """Server-sent events: overview, problem and beat."""
+async def stream_live(request: Request) -> StreamingResponse:
+    """Server-sent events: overview, problem, beat and signed_out."""
 
     return StreamingResponse(
-        hub.subscribe(), media_type="text/event-stream", headers={"X-Accel-Buffering": "no"}
+        while_signed_in(hub.subscribe(), request.cookies.get(COOKIE, "")),
+        media_type="text/event-stream",
+        headers={"X-Accel-Buffering": "no"},
     )
 
 
@@ -176,10 +178,10 @@ def _test(request: PlanTest) -> PlanTestResult:
 
 
 @router.post("/plan", response_model=Saved)
-async def save_plan(request: PlanSave) -> Saved:
+async def save_plan(request: PlanSave, person: Engineer) -> Saved:
     """Share a plan with every screen. This never sends anything to SCADA."""
 
-    saved = await asyncio.to_thread(_save, request)
+    saved = await asyncio.to_thread(_save, request, person.name)
     hub.nudge()
     return saved
 
@@ -193,11 +195,11 @@ def _accept(request: PlanTest, store: PlanStore, now: datetime) -> list[Action]:
         raise HTTPException(422, str(exc)) from exc
 
 
-def _save(request: PlanSave) -> Saved:
+def _save(request: PlanSave, author: str) -> Saved:
     now, store = utc_now(), PlanStore()
     actions = _accept(request, store, now)
     try:
-        plan = store.save(request.replaces, actions, request.author, request.note, now)
+        plan = store.save(request.replaces, actions, author, request.note, now)
     except PlanChanged as exc:
         raise HTTPException(409, str(exc)) from exc
     return Saved(version=plan.id)

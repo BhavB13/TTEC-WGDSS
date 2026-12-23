@@ -4,8 +4,9 @@ import json
 import logging
 import sys
 from datetime import datetime, timezone
+from logging.handlers import RotatingFileHandler
 
-from app.core.config import settings
+from app.core.config import DATA_DIR, settings
 
 
 class JsonFormatter(logging.Formatter):
@@ -25,8 +26,16 @@ class JsonFormatter(logging.Formatter):
         return json.dumps(payload, default=str)
 
 
-def configure_logging() -> None:
-    handler = logging.StreamHandler(sys.stdout)
+def configure_logging(file: str | None = None) -> None:
+    """Log to the data folder when installed, otherwise to the window."""
+
+    if file and DATA_DIR is not None:
+        (DATA_DIR / "logs").mkdir(parents=True, exist_ok=True)
+        handler: logging.Handler = RotatingFileHandler(
+            DATA_DIR / "logs" / f"{file}.log", maxBytes=10_000_000, backupCount=9, encoding="utf-8"
+        )
+    else:
+        handler = logging.StreamHandler(sys.stdout)
     handler.setFormatter(JsonFormatter() if settings.LOG_JSON else logging.Formatter(
         "%(asctime)s %(levelname)s %(name)s %(message)s"
     ))

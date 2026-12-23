@@ -18,6 +18,10 @@ Read [README.md](README.md) first, then the document for the part you are changi
 - `backend/app/forecasting/`: weather inputs, models, training
 - `backend/app/operations/`: live picture, risk, plans, history
 - `backend/app/services/`: weather, map pictures, storms
+- `backend/app/access/`: accounts, sign-in and roles. Every route needs a sign-in
+  unless `api/router.py` lists it as public
+- `backend/app/server/`: the installed program: service, HTTPS, backups, upgrades
+- `installer/`: packing, the Windows installer and its test
 - `backend/app/simulator/`: the stand-in SCADA API
 - `backend/app/models/`: includes unused version 1 tables, kept so an upgrade
   never deletes stored data

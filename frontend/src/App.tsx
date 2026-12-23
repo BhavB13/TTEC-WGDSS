@@ -1,5 +1,6 @@
 import { Suspense, lazy, useEffect, useState } from "react";
 
+import { AccountMenu, Gate } from "./components/Access";
 import { Mark } from "./components/Mark";
 import StatusBar from "./components/StatusBar";
 import { ThemeContext, type Theme } from "./lib/theme";
@@ -26,6 +27,14 @@ const fromAddress = (): Tab =>
   TABS.find(([id]) => id === window.location.hash.slice(1))?.[0] ?? "now";
 
 export default function App() {
+  return (
+    <Gate>
+      <Screens />
+    </Gate>
+  );
+}
+
+export function Screens() {
   const live = useLive();
   const { overview, problem, now } = live;
   const [tab, setTab] = useState<Tab>(fromAddress);
@@ -84,6 +93,7 @@ export default function App() {
           >
             {theme === "dark" ? "Light screen" : "Dark screen"}
           </button>
+          <AccountMenu />
         </nav>
         <main data-tab={tab}>
           {needsData && !overview ? (

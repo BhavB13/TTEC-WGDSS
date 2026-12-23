@@ -89,7 +89,7 @@ class ScadaApiClient:
             raise ScadaApiError(f"Unsupported SCADA_API_AUTH_MODE: {mode!r}")
         missing = [name for name in required[mode] if not getattr(self.config, name).strip()]
         if missing:
-            raise ScadaApiError("Missing SCADA API settings: " + ", ".join(missing))
+            raise ScadaApiError("Still missing: " + ", ".join(missing))
         ca_path = self.config.SCADA_API_CA_CERT_PATH.strip()
         if ca_path and not Path(ca_path).is_file():
             raise ScadaApiError("SCADA_API_CA_CERT_PATH does not exist")

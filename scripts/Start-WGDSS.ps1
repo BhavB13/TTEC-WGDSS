@@ -91,7 +91,7 @@ if (-not (Test-Path $backendPython)) {
 else {
     $dependencyCheckSucceeded = $true
     try {
-        & $backendPython -c "import fastapi, sqlalchemy, uvicorn, numpy, sklearn, scipy" 2>$null
+        & $backendPython -c "import fastapi, sqlalchemy, uvicorn, numpy, sklearn, scipy, cryptography" 2>$null
         $dependencyCheckSucceeded = $?
         $exitCodeVariable = Get-Variable -Name LASTEXITCODE -ErrorAction SilentlyContinue
         if ($null -ne $exitCodeVariable -and $exitCodeVariable.Value -ne 0) {

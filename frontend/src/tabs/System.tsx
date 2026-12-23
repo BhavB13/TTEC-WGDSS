@@ -1,18 +1,23 @@
 import { useState } from "react";
 
+import { PasswordAgain } from "../components/Access";
 import { Mark } from "../components/Mark";
 import { getModel, getTelemetry, importReadings } from "../lib/api";
+import { useMe } from "../lib/me";
 import { ago, dayName, when } from "../lib/time";
 import type { Overview } from "../lib/types";
 import { useFetch } from "../lib/useFetch";
 import { FIELD, STATE, amount, heldBack } from "../lib/words";
+import { Accounts, Program } from "./Program";
+import Settings from "./Settings";
 
 export default function System({ overview, now }: { overview: Overview | null; now: number }) {
   const { data: scada, error, reload } = useFetch(getTelemetry, 10_000);
   const { data: model, error: modelError } = useFetch(getModel, 60_000);
   const collector = scada?.collector;
+  const { me } = useMe();
   return (
-    <div className="system">
+    <div className={collector && !collector.enabled ? "system new" : "system"}>
       <section className="panel wide">
         <h2>SCADA connection</h2>
         {error ? <Mark tone="critical">{error}</Mark> : null}
@@ -144,7 +149,19 @@ export default function System({ overview, now }: { overview: Overview | null; n
         </dl>
       </section>
 
-      <Import now={now} onDone={reload} />
+      {me.role !== "admin" ? null : me.allowed !== "admin" ? (
+        <section className="panel wide">
+          <h2>Settings and people</h2>
+          <PasswordAgain why="To see these, enter your password" />
+        </section>
+      ) : (
+        <>
+          <Program now={now} />
+          <Settings now={now} />
+          <Accounts now={now} />
+          <Import now={now} onDone={reload} />
+        </>
+      )}
     </div>
   );
 }

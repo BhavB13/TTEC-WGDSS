@@ -147,11 +147,10 @@ registry = ModelRegistry()
 _runner: ForecastRunner | None = None
 
 
-def start_forecasting() -> asyncio.Task | None:
+def start_forecasting() -> asyncio.Task:
+    """Runs without SCADA too, so that imported history can be learned from first."""
+
     global _runner
-    _runner = None
-    if not settings.SCADA_API_ENABLED:
-        return None
     _runner = ForecastRunner()
     return asyncio.create_task(_runner.run(), name="demand-forecast")
 

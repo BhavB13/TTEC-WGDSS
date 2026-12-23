@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 
+import { PasswordAgain } from "../components/Access";
 import DemandChart from "../components/DemandChart";
 import { Mark, RiskMark } from "../components/Mark";
 import { ApiError, savePlan, testPlan } from "../lib/api";
 import { chartHours } from "../lib/chartHours";
+import { useMe } from "../lib/me";
 import { HOUR_MS, clock, nextAt, toIso, when } from "../lib/time";
 import type { ActionView, Overview, PlanInput, PlanTest } from "../lib/types";
 import { ACTION, RISK, chance, mw, reachable } from "../lib/words";
@@ -39,7 +41,7 @@ export default function Plan({
   const [draft, setDraft] = useState<{ base: number; rows: Row[] } | null>(null);
   const [result, setResult] = useState<PlanTest | null>(null);
   const [testProblem, setTestProblem] = useState<string | null>(null);
-  const [author, setAuthor] = useState(() => localStorage.getItem("wgdss-name") ?? "");
+  const { me } = useMe();
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<{ good: boolean; text: string } | null>(null);
@@ -116,8 +118,7 @@ export default function Plan({
   const save = async () => {
     setSaving(true);
     try {
-      const { version } = await savePlan({ replaces: base, actions: inputs, author, note });
-      localStorage.setItem("wgdss-name", author);
+      const { version } = await savePlan({ replaces: base, actions: inputs, note });
       setNote("");
       setDraft(null);
       setMessage({ good: true, text: `Plan ${version} is now the shared plan on every screen` });
@@ -362,7 +363,11 @@ export default function Plan({
             </button>
           ) : null}
         </p>
-        {draft ? (
+        {!draft ? null : me.role === "viewer" ? (
+          <p className="why">Your account can test a plan but not share one.</p>
+        ) : me.allowed === "viewer" ? (
+          <PasswordAgain why="To share this plan, enter your password" />
+        ) : (
           <form
             className="save"
             onSubmit={(event) => {
@@ -371,23 +376,14 @@ export default function Plan({
             }}
           >
             <label>
-              Your name or shift
-              <input
-                required
-                maxLength={80}
-                value={author}
-                onChange={(event) => setAuthor(event.target.value)}
-              />
-            </label>
-            <label>
               Note (optional)
-              <input maxLength={500} value={note} onChange={(event) => setNote(event.target.value)} />
+              <input maxLength={300} value={note} onChange={(event) => setNote(event.target.value)} />
             </label>
             <button type="submit" disabled={saving || broken || offline || changedElsewhere}>
               {saving ? "Sharing" : "Share this plan"}
             </button>
           </form>
-        ) : null}
+        )}
         <p role="status">
           {message ? <Mark tone={message.good ? "good" : "critical"}>{message.text}</Mark> : null}
         </p>

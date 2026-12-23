@@ -579,3 +579,16 @@ def test_export_windows_cannot_flatter_the_forecast():
     fitted = training._fit_gap(exported, 1, blocks, False)
     assert errors[2] > errors[1]
     assert fitted.metrics["model"] > errors[1]
+
+
+def test_a_good_model_is_never_replaced_by_a_worse_rule(frame, monkeypatch):
+    """Last week can be hard to beat, but it is not what would be used instead."""
+
+    actual = np.full(200, 1000.0)
+    trial = training.test_forward(frame, 3, training.recent_blocks(frame, folds=1),
+                                  with_weather=False, full=False)
+    made = replace(trial, actual=actual, predicted=actual + 1.5, simple=actual + 7,
+                   last_week=actual + 1.5, index=np.arange(200))
+    monkeypatch.setattr(training, "test_forward", lambda *_, **__: made)
+    fit = training._fit_gap(frame, 3, training.recent_blocks(frame, folds=1), False)
+    assert fit.method == "model"

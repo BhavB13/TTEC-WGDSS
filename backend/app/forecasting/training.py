@@ -170,7 +170,8 @@ def _fit_gap(frame: Frame, gap: int, blocks, with_weather: bool) -> GapFit:
         "simple_rule": mae(trial.actual, trial.simple),
         "last_week": mae(trial.actual, trial.last_week),
     }
-    wins = errors["model"] < (1 - MIN_IMPROVEMENT) * min(errors["simple_rule"], errors["last_week"])
+    # The simple rule is what would be used instead, so it is the one to beat.
+    wins = errors["model"] < (1 - MIN_IMPROVEMENT) * errors["simple_rule"]
     chosen = trial.predicted if wins else trial.simple
     features = features_for(frame, gap, with_weather=with_weather)
     usable = np.arange(len(frame)) >= WARM_UP_HOURS

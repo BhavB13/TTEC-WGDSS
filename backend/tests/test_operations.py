@@ -426,12 +426,12 @@ def test_testing_a_plan_saves_nothing_and_needs_current_data(server):
 
 
 def test_saving_reports_conflicts_and_bad_input(server):
-    assert api._save(request(author="Shift A")).version == 1
+    assert api._save(request(), "Shift A").version == 1
     for bad, code in ((request(), 409), (request(units=9, replaces=1), 422)):
         with pytest.raises(HTTPException) as caught:
-            api._save(bad)
+            api._save(bad, "Shift B")
         assert caught.value.status_code == code
-    assert api._save(request(replaces=1)).version == 2
+    assert api._save(request(replaces=1), "Shift B").version == 2
 
 
 def test_a_shared_start_under_way_can_be_tested_as_well_as_saved(server, monkeypatch):
@@ -444,7 +444,7 @@ def test_a_shared_start_under_way_can_be_tested_as_well_as_saved(server, monkeyp
     result = api._test(under_way)
     assert result.actions[0].status == "STARTING"
     assert result.simulated is False
-    assert api._save(under_way).version == 2
+    assert api._save(under_way, "Shift A").version == 2
 
 
 # -- pushed updates --------------------------------------------------------

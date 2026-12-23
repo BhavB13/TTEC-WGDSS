@@ -34,16 +34,16 @@ capacity stays as it is: Watch from 20%, Prepare from 50%, Act from 80%.
 - **History:** replays any stored day as it looked at the time, with the forecast
   made then, not a newer one. Tick "Show what happened after" to see the rest of
   the day. It always says REPLAY.
-- **System:** SCADA, weather and forecast health, data gaps, and the import for
-  SCADA trend exports (CSV or ZIP).
+- **System:** SCADA, weather and forecast health, and data gaps. Administrators also
+  have settings, people, backups and the import for SCADA trend exports here.
 
 ## Hours that are too close
 
 If the reserve is at risk sooner than any unit can start, WGDSS says so. Those
 hours are left out of the suggestion and of the "highest chance" figures on the
-Generation plan tab, because no new start can change them. If units already
-starting are what keeps the reserve safe in those hours, the Now tab says that too. They stay in the hourly list
-and the top bar.
+Generation plan tab, because no new start can change them. They stay in the hourly
+list and the top bar. If units already starting are what keeps the reserve safe in
+those hours, the Now tab says that too.
 
 ## Notes
 

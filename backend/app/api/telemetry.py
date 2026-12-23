@@ -7,6 +7,8 @@ from datetime import datetime, timedelta
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel
 
+from app.access.accounts import AccountStore
+from app.access.guard import Admin
 from app.forecasting.runner import history_added
 from app.telemetry.clock import hour_floor, to_local, to_utc_naive, utc_now, TRINIDAD_TZ
 from app.telemetry.collector import collector_health
@@ -147,7 +149,7 @@ async def get_readings(
 
 
 @router.post("/import", response_model=ImportResult)
-async def import_history(request: Request) -> ImportResult:
+async def import_history(request: Request, person: Admin) -> ImportResult:
     """Add an original trend export. The body is the CSV or ZIP file itself."""
 
     content = bytearray()
@@ -162,6 +164,9 @@ async def import_history(request: Request) -> ImportResult:
     except NotAnExport as exc:
         raise HTTPException(422, str(exc)) from exc
     history_added()
+    await asyncio.to_thread(
+        AccountStore().note, person.name, f"Added SCADA exports ({done.files} files)"
+    )
     return ImportResult(
         files=done.files,
         first_hour=to_local(done.first_hour),

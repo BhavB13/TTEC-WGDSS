@@ -1,3 +1,4 @@
+from app.models.accounts import Account, Activity, SignIn
 from app.models.base import Base
 from app.models.calibration import CalibrationImportRun, CalibrationScenarioProfile, ScadaTemperatureSample
 from app.models.demand_forecast import DemandForecastResult, ForecastTrainingRow
@@ -26,6 +27,8 @@ from app.models.users import User
 from app.models.weather import Weather
 
 __all__ = [
+    "Account",
+    "Activity",
     "Base",
     "CalibrationImportRun",
     "CalibrationScenarioProfile",
@@ -48,6 +51,7 @@ __all__ = [
     "ScadaGridSnapshot",
     "ProbabilityResult",
     "Recommendation",
+    "SignIn",
     "TelemetryClean",
     "TelemetryCollectorState",
     "TelemetryHourly",

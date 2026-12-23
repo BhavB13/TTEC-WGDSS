@@ -1,10 +1,12 @@
+import { useState } from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import App from "./App";
+import { Screens } from "./App";
+import { MeContext } from "./lib/me";
 import { SILENCE_MS } from "./lib/useLive";
-import type { Overview } from "./lib/types";
+import type { Me, Overview } from "./lib/types";
 import { toIso } from "./lib/time";
 import { NOW, hourAt, makeHour, makeOverview, riskyOverview, suggestedStart } from "./test/overview";
 
@@ -32,6 +34,14 @@ const send = (name: string, body: object, at = NOW) =>
       );
   });
 const show = (overview: Overview) => send("overview", { overview });
+
+const ENGINEER: Me = { username: "eng", name: "Shift Engineer", role: "engineer", allowed: "engineer" };
+const start = (me: Me = ENGINEER) =>
+  render(
+    <MeContext.Provider value={{ me, setMe: vi.fn() }}>
+      <Screens />
+    </MeContext.Provider>,
+  );
 
 const answers: Record<string, unknown> = {};
 const asked: { path: string; body: unknown }[] = [];
@@ -62,7 +72,7 @@ const bar = () => within(screen.getByRole("banner"));
 const open = (name: string) => userEvent.click(screen.getByRole("button", { name }));
 
 it("answers the five questions on every tab", async () => {
-  render(<App />);
+  start();
   show(makeOverview());
   for (const tab of ["Now", "Forecast", "Generation plan", "History", "System"]) {
     await open(tab);
@@ -75,7 +85,7 @@ it("answers the five questions on every tab", async () => {
 });
 
 it("says what is wrong, when, and what would help", () => {
-  render(<App />);
+  start();
   show(riskyOverview());
   expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
     "Reserve is likely to run short from 18:00.",
@@ -89,7 +99,7 @@ it("says what is wrong, when, and what would help", () => {
 it("does not promise that a start can save the hour already under way", () => {
   const overview = makeOverview({ early_risk_hours: [hourAt(0)], too_late_hours: [hourAt(0)] });
   overview.forecast.hours[0] = makeHour(0, 99.6);
-  render(<App />);
+  start();
   show(overview);
   expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Reserve is at risk now");
   expect(screen.queryByText("Enough capacity for the next 24 hours.")).toBeNull();
@@ -97,7 +107,7 @@ it("does not promise that a start can save the hour already under way", () => {
 
 it("never leaves old figures looking current when the server goes quiet", () => {
   vi.useFakeTimers({ now: NOW });
-  render(<App />);
+  start();
   show(makeOverview());
   act(() => void vi.advanceTimersByTime(SILENCE_MS - 2000));
   send("beat", {}, NOW + SILENCE_MS - 2000);
@@ -116,7 +126,7 @@ it("never leaves old figures looking current when the server goes quiet", () => 
 });
 
 it("uses the server's clock for ages, not the computer's", () => {
-  render(<App />);
+  start();
   show(makeOverview()); // this test runs long after NOW
   expect(bar().getByText("Demand read 20 s ago")).toBeInTheDocument();
   expect(bar().getByText("14:20:00")).toBeInTheDocument();
@@ -130,7 +140,7 @@ it("does not call a late reading current", () => {
       state: "DELAYED",
       observed_at: toIso(NOW - 300_000),
     };
-  render(<App />);
+  start();
   show(overview);
   expect(bar().getByText("Read 5 min ago")).toBeInTheDocument();
   expect(bar().getByText("Target 30 MW, 5 min ago")).toBeInTheDocument();
@@ -168,7 +178,7 @@ it("offers the last complete day when SCADA stops, clearly marked as replay", as
   };
   const down = makeOverview({ state: "REPLAY", replay_day: "2026-05-18", scada_problem: "No answer" });
   down.suggestion = { ...down.suggestion, available: false, reason: "SCADA is down" };
-  render(<App />);
+  start();
   show(down);
   expect(bar().getByText("SCADA down")).toBeInTheDocument();
   expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Nothing on this page is live");
@@ -200,14 +210,13 @@ it("tests a plan as it is edited, and shares it against the version it began fro
     problems: [],
   };
   answers["/plan"] = { version: 4 };
-  render(<App />);
+  start();
   show(riskyOverview());
   await open("Generation plan");
   await open("Copy into my plan");
   const time = screen.getByRole("textbox", { name: /Start time 1/ });
   await userEvent.clear(time);
   await userEvent.type(time, "17:3");
-  await userEvent.type(screen.getByRole("textbox", { name: "Your name or shift" }), "Shift A");
   expect(screen.getByRole("button", { name: "Share this plan" })).toBeDisabled();
   await userEvent.type(time, "0");
   expect(await screen.findByText("6%")).toBeInTheDocument();
@@ -223,7 +232,7 @@ it("tests a plan as it is edited, and shares it against the version it began fro
   expect(screen.getByRole("textbox", { name: /Start time 1/ })).toHaveValue("17:30");
   await open("Share this plan");
   expect(await screen.findByText(/Plan 4 is now the shared plan/)).toBeInTheDocument();
-  expect(asked.at(-1)!.body).toEqual({ replaces: 3, actions: [sent], author: "Shift A", note: "" });
+  expect(asked.at(-1)!.body).toEqual({ replaces: 3, actions: [sent], note: "" });
 });
 
 const editing = async () => {
@@ -235,11 +244,10 @@ const editing = async () => {
     short_by_mw: 0,
     problems: [],
   };
-  render(<App />);
+  start();
   show(riskyOverview());
   await open("Generation plan");
   await open("Copy into my plan");
-  await userEvent.type(screen.getByRole("textbox", { name: "Your name or shift" }), "Shift A");
   expect(await screen.findByText("6%")).toBeInTheDocument();
 };
 const tests = () => asked.filter((item) => item.path === "/plan/test").length;
@@ -275,7 +283,7 @@ it("cannot be edited while it is being shared", async () => {
 
 it("never shows simulator readings as live, even without contact", () => {
   vi.useFakeTimers({ now: NOW });
-  render(<App />);
+  start();
   show(makeOverview({ simulated: true }));
   expect(bar().queryByText("Live")).toBeNull();
   expect(bar().getByText("Test data")).toBeInTheDocument();
@@ -286,7 +294,7 @@ it("never shows simulator readings as live, even without contact", () => {
 });
 
 it("says when safety depends on units that are still starting", () => {
-  render(<App />);
+  start();
   show(makeOverview({ early_risk_hours: [hourAt(1)], helped_from: hourAt(2) }));
   expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
     "Starts already under way are needed to keep the reserve from 15:00.",
@@ -294,7 +302,7 @@ it("says when safety depends on units that are still starting", () => {
 });
 
 it("does not overwrite a plan that someone else shared meanwhile", async () => {
-  render(<App />);
+  start();
   show(riskyOverview());
   await open("Generation plan");
   await open("Copy into my plan");
@@ -315,7 +323,7 @@ it("reports an import in plain words", async () => {
     hours_added: { current_demand_mw: 720 },
     notes: ["3 rows skipped not marked good"],
   };
-  render(<App />);
+  start({ ...ENGINEER, role: "admin", allowed: "admin" });
   show(makeOverview());
   await open("System");
   await userEvent.upload(screen.getByLabelText("SCADA export file"), new File(["x"], "june.csv"));
@@ -326,4 +334,47 @@ it("reports an import in plain words", async () => {
   );
   await userEvent.upload(screen.getByLabelText("SCADA export file"), new File(["x"], "june.zip"));
   expect(await screen.findByText("The ZIP is damaged or has a password")).toBeInTheDocument();
+});
+
+it("lets a viewer test a plan but not share it", async () => {
+  start({ ...ENGINEER, role: "viewer", allowed: "viewer" });
+  show(riskyOverview());
+  await open("Generation plan");
+  await open("Copy into my plan");
+  expect(screen.queryByRole("button", { name: "Share this plan" })).toBeNull();
+  expect(screen.getByText(/can test a plan but not share one/)).toBeInTheDocument();
+});
+
+it("asks for the password after a shift and keeps the half-made plan", async () => {
+  answers["/access/sign-in"] = ENGINEER;
+  function Shift() {
+    const [me, setMe] = useState<Me | null>({ ...ENGINEER, allowed: "viewer" });
+    return (
+      <MeContext.Provider value={{ me: me!, setMe }}>
+        <Screens />
+      </MeContext.Provider>
+    );
+  }
+  render(<Shift />);
+  show(riskyOverview());
+  await open("Generation plan");
+  await open("Copy into my plan");
+  expect(screen.queryByRole("button", { name: "Share this plan" })).toBeNull();
+  await userEvent.type(screen.getByLabelText(/To share this plan, enter your password/), "secret words");
+  await open("Continue");
+  expect(await screen.findByRole("button", { name: "Share this plan" })).toBeInTheDocument();
+  expect(screen.getByRole("textbox", { name: /Start time 1/ })).toBeInTheDocument();
+  expect(asked.find((item) => item.path === "/access/sign-in")!.body).toEqual({
+    username: "eng",
+    password: "secret words",
+  });
+});
+
+it("shows settings and people only to an administrator", async () => {
+  start();
+  show(makeOverview());
+  await open("System");
+  expect(screen.queryByRole("heading", { name: "Settings" })).toBeNull();
+  expect(screen.queryByRole("heading", { name: "People" })).toBeNull();
+  expect(asked.some((item) => item.path.startsWith("/admin"))).toBe(false);
 });

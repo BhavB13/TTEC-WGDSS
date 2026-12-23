@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, replace
 
-from app.core.config import settings
+from app.core.config import Settings, settings
 
 DEMAND = "current_demand_mw"
 TEMPERATURE = "temperature_c"
@@ -71,13 +71,15 @@ def cleaning_rules() -> dict[str, CleaningRule]:
     }
 
 
-def tag_map() -> dict[str, str]:
+def tag_map(config: Settings = settings) -> dict[str, str]:
     """Return ``{field: SCADA tag}``; defaults to the tags in the 2026 exports."""
 
     tags = dict(DEFAULT_TAGS)
-    text = settings.SCADA_API_TAG_MAP_JSON.strip()
+    text = config.SCADA_API_TAG_MAP_JSON.strip()
     if text:
         overrides = json.loads(text)
+        if not isinstance(overrides, dict):
+            raise ValueError("SCADA_API_TAG_MAP_JSON must pair field names with tags")
         unknown = set(overrides) - set(FIELDS)
         if unknown:
             raise ValueError(f"Unknown telemetry fields in SCADA_API_TAG_MAP_JSON: {sorted(unknown)}")

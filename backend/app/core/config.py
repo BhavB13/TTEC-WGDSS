@@ -1,5 +1,17 @@
-from pydantic import Field
-from pydantic_settings import BaseSettings, SettingsConfigDict
+import os
+from pathlib import Path
+
+from pydantic import Field, model_validator
+from pydantic_settings import (
+    BaseSettings,
+    InitSettingsSource,
+    JsonConfigSettingsSource,
+    SettingsConfigDict,
+)
+
+# Set by the installed program. It holds the database, settings, models, logs and
+# backups. Without it WGDSS runs from its source, with backend/.env.
+DATA_DIR = Path(os.environ["WGDSS_DATA_DIR"]) if os.environ.get("WGDSS_DATA_DIR") else None
 
 
 class Settings(BaseSettings):
@@ -22,7 +34,7 @@ class Settings(BaseSettings):
     OPEN_METEO_PREVIOUS_RUNS_URL: str = (
         "https://previous-runs-api.open-meteo.com/v1/forecast"
     )
-    # Set together with the customer-* addresses once T&TEC has a paid plan.
+    # For a paid plan. The standard addresses then change to the customer ones.
     OPEN_METEO_API_KEY: str = ""
     # Sent when fetching map pictures. OpenStreetMap asks each site for its own.
     MAP_USER_AGENT: str = "operations-map/2.0"
@@ -123,12 +135,49 @@ class Settings(BaseSettings):
     CAPACITY_PLAN_HEAVY_STARTUP_LEAD_MINUTES: int = 60
     CAPACITY_PLAN_HEAVY_VERIFICATION_STATUS: str = "UNCONFIGURED"
 
+    # The server PC uses plain HTTP to itself. Every other PC uses HTTPS, with a
+    # certificate WGDSS makes unless T&TEC supplies one.
+    HTTP_PORT: int = Field(8080, ge=1, le=65535)
+    HTTPS_PORT: int = Field(8443, ge=1, le=65535)
+    TLS_CERT_PATH: str = ""
+    TLS_KEY_PATH: str = ""
+    # Empty means the backups folder beside the database.
+    BACKUP_DIR: str = ""
+
     model_config = SettingsConfigDict(
         env_file=".env",
         case_sensitive=True,
         # Settings files outlive the settings they were written for.
         extra="ignore",
     )
+
+    @classmethod
+    def settings_customise_sources(
+        cls, settings_cls, init_settings, env_settings, dotenv_settings, file_secret_settings
+    ):
+        if DATA_DIR is None:
+            return init_settings, env_settings, dotenv_settings
+        installed = {
+            "DATABASE_URL": f"sqlite:///{(DATA_DIR / 'wgdss.db').as_posix()}",
+            "FORECAST_MODEL_DIR": str(DATA_DIR / "models"),
+            "DATABASE_AUTO_CREATE": False,  # the program runs the migrations itself
+            "CORS_ALLOWED_ORIGINS": "",
+        }
+        return (
+            init_settings,
+            env_settings,
+            JsonConfigSettingsSource(settings_cls, json_file=DATA_DIR / "settings.json"),
+            InitSettingsSource(settings_cls, init_kwargs=installed),
+        )
+
+    @model_validator(mode="after")
+    def _use_paid_weather_addresses(self):
+        if self.OPEN_METEO_API_KEY:
+            for name in ("OPEN_METEO_BASE_URL", "OPEN_METEO_PREVIOUS_RUNS_URL"):
+                if getattr(self, name) == type(self).model_fields[name].default:
+                    paid = getattr(self, name).replace("https://", "https://customer-")
+                    object.__setattr__(self, name, paid)
+        return self
 
     @property
     def cors_allow_all_origins(self) -> bool:

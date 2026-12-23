@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 
-import { API } from "./api";
+import { API, getAccess, signedOut } from "./api";
 import type { Overview } from "./types";
+
+const REOPEN_MS = 3_000;
 
 /** The server speaks at least every 10 seconds, so this long means trouble. */
 export const SILENCE_MS = 25_000;
@@ -29,8 +31,10 @@ export function useLive(): Live {
   const offset = useRef(0);
 
   useEffect(() => {
-    let source: EventSource;
+    let source: EventSource | undefined;
     let opened = 0;
+    let again: number | undefined;
+    let done = false;
 
     const receive = (event: Event) => {
       const message = JSON.parse((event as MessageEvent<string>).data) as Message;
@@ -45,10 +49,26 @@ export function useLive(): Live {
         setServerProblem(message.problem ?? "WGDSS has a problem");
       }
     };
+    const reopenSoon = () => {
+      if (done) return;
+      window.clearTimeout(again);
+      again = window.setTimeout(() => {
+        getAccess()
+          .then((access) => (access.person ? open() : signedOut()))
+          .catch(reopenSoon);
+      }, REOPEN_MS);
+    };
     const open = () => {
+      if (done) return;
       opened = performance.now();
+      source?.close();
       source = new EventSource(`${API}/live/stream`);
       for (const name of ["overview", "problem", "beat"]) source.addEventListener(name, receive);
+      source.addEventListener("signed_out", signedOut);
+      source.addEventListener("error", (event) => {
+        // Closed for good: refused, or the server is starting again.
+        if ((event.target as EventSource).readyState === 2) reopenSoon();
+      });
     };
     open();
     const timer = window.setInterval(() => {
@@ -57,13 +77,14 @@ export function useLive(): Live {
       setSilent(quiet > SILENCE_MS);
       // A connection can die without an error. Start a new one.
       if (quiet > SILENCE_MS && performance.now() - opened > SILENCE_MS) {
-        source.close();
         open();
       }
     }, 1000);
     return () => {
       window.clearInterval(timer);
-      source.close();
+      done = true;
+      window.clearTimeout(again);
+      source?.close();
     };
   }, []);
 

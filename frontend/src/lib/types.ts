@@ -196,3 +196,64 @@ export interface TelemetryStatus {
   };
   missing_demand_hours_24h: string[];
 }
+
+export type Role = "viewer" | "engineer" | "admin";
+export interface Me {
+  username: string;
+  name: string;
+  role: Role;
+  /** Falls back to viewer after a shift, until the password is given again. */
+  allowed: Role;
+}
+export interface AccessState {
+  setup_needed: boolean;
+  setup_here: boolean;
+  person: Me | null;
+}
+export interface Account {
+  id: number;
+  username: string;
+  name: string;
+  role: Role;
+  active: boolean;
+}
+export interface ActivityRow {
+  at: string;
+  who: string;
+  what: string;
+}
+export interface ProgramStatus {
+  version: string;
+  installed: boolean;
+  database_bytes: number | null;
+  free_bytes: number | null;
+  low_disk: boolean;
+  last_backup: string | null;
+  backup_folder: string | null;
+  backup_problem: string | null;
+  https_address: string | null;
+  https_problem: string | null;
+  fingerprint: string | null;
+  own_certificate: boolean;
+  certificate_expires: string | null;
+}
+export type SettingValue = string | number | boolean;
+export type SettingValues = Record<string, SettingValue>;
+export interface SettingsView {
+  values: SettingValues;
+  secrets_set: Record<string, boolean>;
+  fixed: string[];
+  tags: Record<FieldName, string>;
+}
+export interface ScadaTest {
+  simulated: boolean;
+  malformed: number;
+  other_tags: string[];
+  fields: {
+    field: FieldName;
+    tag: string;
+    readings: number;
+    newest_at: string | null;
+    newest_value: number | null;
+  }[];
+}
